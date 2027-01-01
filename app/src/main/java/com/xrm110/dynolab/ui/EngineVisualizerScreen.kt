@@ -373,7 +373,7 @@ private fun LiveControls(vm: EngineViewModel, s: EngineSnapshot) {
             valueText = "${(vm.throttle * 100f).roundToInt()} %",
             value = vm.throttle.toDouble(),
             range = 0.0..1.0,
-            onChange = { vm.setThrottle(it.toFloat()) },
+            onChange = { vm.updateThrottle(it.toFloat()) },
             accent = LabColors.Orange,
         )
         LabSlider(
@@ -381,7 +381,7 @@ private fun LiveControls(vm: EngineViewModel, s: EngineSnapshot) {
             valueText = "${(vm.dynoLoad * 100f).roundToInt()} %  ·  ${fmt(vm.dynoLoad * vm.config.dynoMaxBrakeTorqueNm, 0)} Nm@wheel",
             value = vm.dynoLoad.toDouble(),
             range = 0.0..1.0,
-            onChange = { vm.setDynoLoad(it.toFloat()) },
+            onChange = { vm.updateDynoLoad(it.toFloat()) },
             accent = LabColors.Cyan,
         )
         Spacer(Modifier.height(2.dp))
@@ -390,7 +390,7 @@ private fun LiveControls(vm: EngineViewModel, s: EngineSnapshot) {
         SelectorRow(
             options = listOf("N", "1st", "2nd", "3rd", "4th"),
             selected = vm.gear,
-            onSelect = { vm.setGear(it) },
+            onSelect = { vm.selectGear(it) },
             accent = LabColors.Orange,
         )
         Spacer(Modifier.height(6.dp))

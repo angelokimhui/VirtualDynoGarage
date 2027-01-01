@@ -65,11 +65,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        viewModel.setActive(true)
+        viewModel.setHostActive(true)
     }
 
     override fun onStop() {
-        viewModel.setActive(false)
+        viewModel.setHostActive(false)
         super.onStop()
     }
 }
@@ -137,7 +137,7 @@ private fun LabRoot(vm: EngineViewModel) {
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (vm.muted) LabColors.PanelHi else LabColors.Cyan.copy(alpha = 0.14f))
                             .border(1.dp, if (vm.muted) LabColors.PanelLine else LabColors.Cyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                            .clickable { vm.setMuted(!vm.muted) }
+                            .clickable { vm.updateMuted(!vm.muted) }
                             .padding(horizontal = 7.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {

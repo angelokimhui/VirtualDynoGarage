@@ -71,7 +71,7 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Called from Activity onStart/onStop. Pauses physics + audio when backgrounded. */
-    fun setActive(on: Boolean) {
+    fun setHostActive(on: Boolean) {
         if (handle == 0L || on == active) return
         active = on
         NativeBridge.nativeSetActive(handle, on)
@@ -93,17 +93,17 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.nativeSetControls(handle, throttle, dynoLoad, gear)
     }
 
-    fun setThrottle(value: Float) {
+    fun updateThrottle(value: Float) {
         throttle = value.coerceIn(0f, 1f)
         pushControls()
     }
 
-    fun setDynoLoad(value: Float) {
+    fun updateDynoLoad(value: Float) {
         dynoLoad = value.coerceIn(0f, 1f)
         pushControls()
     }
 
-    fun setGear(value: Int) {
+    fun selectGear(value: Int) {
         gear = value.coerceIn(0, 4)
         pushControls()
     }
@@ -132,7 +132,7 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setMuted(value: Boolean) {
+    fun updateMuted(value: Boolean) {
         muted = value
         NativeBridge.nativeSetAudio(handle, value, 0.85f)
     }

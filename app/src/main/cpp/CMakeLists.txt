@@ -37,4 +37,4 @@ target_compile_options(xrm110 PRIVATE
     -fno-math-errno
     -fno-trapping-math
 )
-target_link_libraries(xrm110 PRIVATE oboe::oboe android log)
+target_link_libraries(xrm110 PRIVATE oboe android log)
