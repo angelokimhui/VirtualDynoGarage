@@ -1,8 +1,9 @@
-package com.xrm110.dynolab.ui
+package com.virtualdynogarage.app.ui
 
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +41,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xrm110.dynolab.DiagEntry
-import com.xrm110.dynolab.DynoPoint
-import com.xrm110.dynolab.DynoResult
-import com.xrm110.dynolab.EngineViewModel
-import com.xrm110.dynolab.ui.theme.LabColors
+import com.virtualdynogarage.app.DiagEntry
+import com.virtualdynogarage.app.DynoPoint
+import com.virtualdynogarage.app.DynoResult
+import com.virtualdynogarage.app.EngineViewModel
+import com.virtualdynogarage.app.ui.theme.LabColors
 import kotlin.math.ceil
 import kotlin.math.max
 
@@ -57,10 +58,10 @@ private fun DrawScope.chartLabel(paint: Paint, text: String, x: Float, y: Float,
 }
 
 @Composable
-fun DynoScreen(vm: EngineViewModel, modifier: Modifier = Modifier) {
+fun DynoScreen(vm: EngineViewModel, scrollState: ScrollState, modifier: Modifier = Modifier) {
     val result = vm.dynoResult
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         PanelCard {

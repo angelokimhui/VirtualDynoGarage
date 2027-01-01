@@ -1,12 +1,14 @@
-package com.xrm110.dynolab
+package com.virtualdynogarage.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,12 +41,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import com.xrm110.dynolab.ui.BuildConfiguratorScreen
-import com.xrm110.dynolab.ui.DynoScreen
-import com.xrm110.dynolab.ui.EngineVisualizerScreen
-import com.xrm110.dynolab.ui.fmt
-import com.xrm110.dynolab.ui.theme.LabColors
-import com.xrm110.dynolab.ui.theme.XrmDynoTheme
+import com.virtualdynogarage.app.ui.BuildConfiguratorScreen
+import com.virtualdynogarage.app.ui.DynoScreen
+import com.virtualdynogarage.app.ui.EngineVisualizerScreen
+import com.virtualdynogarage.app.ui.fmt
+import com.virtualdynogarage.app.ui.theme.LabColors
+import com.virtualdynogarage.app.ui.theme.VirtualDynoTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: EngineViewModel by viewModels()
@@ -57,7 +59,7 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         setContent {
-            XrmDynoTheme {
+            VirtualDynoTheme {
                 LabRoot(viewModel)
             }
         }
@@ -79,6 +81,10 @@ private fun LabRoot(vm: EngineViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("ENGINE", "BUILD", "DYNO")
     val s = vm.snapshot
+    // Kept above the tab switch so each tab returns to its exact scroll position.
+    val engineScroll = rememberScrollState()
+    val buildScroll = rememberScrollState()
+    val dynoScroll = rememberScrollState()
     Box(Modifier.fillMaxSize().background(LabColors.Bg)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars)) {
             Column(
@@ -90,11 +96,11 @@ private fun LabRoot(vm: EngineViewModel) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.Bottom) {
-                            Text("XRM", color = LabColors.Orange, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black, fontSize = 26.sp, letterSpacing = 1.sp)
-                            Spacer(Modifier.width(6.dp))
-                            Text("110", color = LabColors.Text, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(bottom = 3.dp))
+                            Text("VIRTUAL", color = LabColors.Orange, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Black, fontSize = 23.sp, letterSpacing = 0.5.sp)
+                            Spacer(Modifier.width(5.dp))
+                            Text("DYNO GARAGE", color = LabColors.Text, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(bottom = 3.dp))
                         }
-                        Text("PHYSICS & DYNO LAB", style = MaterialTheme.typography.labelMedium, color = LabColors.Muted, letterSpacing = 1.6.sp)
+                        Text("PHYSICS & AUDIO LAB", style = MaterialTheme.typography.labelMedium, color = LabColors.Muted, letterSpacing = 1.6.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -178,9 +184,9 @@ private fun LabRoot(vm: EngineViewModel) {
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {
-                    0 -> EngineVisualizerScreen(vm, Modifier.fillMaxSize())
-                    1 -> BuildConfiguratorScreen(vm, Modifier.fillMaxSize())
-                    else -> DynoScreen(vm, Modifier.fillMaxSize())
+                    0 -> EngineVisualizerScreen(vm, engineScroll, Modifier.fillMaxSize())
+                    1 -> BuildConfiguratorScreen(vm, buildScroll, Modifier.fillMaxSize())
+                    else -> DynoScreen(vm, dynoScroll, Modifier.fillMaxSize())
                 }
             }
         }

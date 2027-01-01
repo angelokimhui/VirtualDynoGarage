@@ -7,7 +7,7 @@
         android:icon="@drawable/ic_launcher"
         android:roundIcon="@drawable/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.XrmDynoLab"
+        android:theme="@style/Theme.VirtualDynoGarage"
         android:hardwareAccelerated="true">
         <activity
             android:name=".MainActivity"

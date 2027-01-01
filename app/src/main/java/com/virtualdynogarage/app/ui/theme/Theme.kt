@@ -1,4 +1,4 @@
-package com.xrm110.dynolab.ui.theme
+package com.virtualdynogarage.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -60,6 +60,6 @@ private val LabType = Typography(
 )
 
 @Composable
-fun XrmDynoTheme(content: @Composable () -> Unit) {
+fun VirtualDynoTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = LabScheme, typography = LabType, content = content)
 }

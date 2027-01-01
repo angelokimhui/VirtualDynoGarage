@@ -1,2 +1,2 @@
--keep class com.xrm110.dynolab.NativeBridge { *; }
+-keep class com.virtualdynogarage.app.NativeBridge { *; }
 -keepclasseswithmembernames class * { native <methods>; }

@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "XRM110-Physics-Dyno-Lab"
+rootProject.name = "VirtualDynoGarage"
 include(":app")

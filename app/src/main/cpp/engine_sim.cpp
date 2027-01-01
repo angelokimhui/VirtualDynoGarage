@@ -83,15 +83,15 @@ EngineConfig EngineConfig::preset(int index) {
     EngineConfig c{};
     if (index == 1) {
         // Street / Touring: mild big-bore, cam, carb and exhaust with stock CDI replaced.
-        c.boreMm = 52.0;
-        c.strokeMm = 55.6;
+        c.boreMm = 56.0;
+        c.strokeMm = 55.5;
         c.compressionRatio = 10.0;
         c.flywheelInertiaKgM2 = 0.0065;
         c.intakeRunnerDiaMm = 26.0;
         c.intakeRunnerLengthMm = 130.0;
         c.filterType = 1;
         c.venturiMm = 21.0;
-        c.mainJetMm = 0.94;
+        c.mainJetMm = 0.96;
         c.pilotJetMm = 0.38;
         c.needleClip = 3;
         c.fuelOctaneRon = 96.0;
@@ -162,7 +162,7 @@ EngineConfig EngineConfig::preset(int index) {
         c.totalMassKg = 165.0;
         c.dynoMaxBrakeTorqueNm = 140.0;
     }
-    // index 0 and unknown indices: stock baseline (Honda XRM 110 / Wave 110 architecture)
+    // index 0 and unknown indices: stock baseline (127.1 cc air-cooled single, 54.0 x 55.5 mm, 9.1:1)
     return sanitize(c);
 }
 
@@ -186,8 +186,8 @@ EngineConfig EngineConfig::sanitize(EngineConfig c) {
     c.camLsaDeg = clampd(c.camLsaDeg, 90.0, 120.0);
     c.intakeValveMm = clampd(c.intakeValveMm, 20.0, 32.0);
     c.exhaustValveMm = clampd(c.exhaustValveMm, 18.0, 28.0);
-    c.intakeLashMm = clampd(c.intakeLashMm, 0.04, 0.15);
-    c.exhaustLashMm = clampd(c.exhaustLashMm, 0.04, 0.15);
+    c.intakeLashMm = clampd(c.intakeLashMm, 0.03, 0.15);
+    c.exhaustLashMm = clampd(c.exhaustLashMm, 0.03, 0.15);
     c.valveSpringRateNPerMm = clampd(c.valveSpringRateNPerMm, 15.0, 55.0);
     c.valveSpringPreloadN = clampd(c.valveSpringPreloadN, 80.0, 320.0);
     c.cdiType = std::clamp(c.cdiType, 0, 1);
@@ -201,8 +201,8 @@ EngineConfig EngineConfig::sanitize(EngineConfig c) {
     c.headerLengthMm = clampd(c.headerLengthMm, 250.0, 900.0);
     c.exhaustType = std::clamp(c.exhaustType, 0, 2);
     c.primaryRatio = clampd(c.primaryRatio, 2.0, 5.0);
-    c.gear1 = clampd(c.gear1, 0.7, 3.6);
-    c.gear2 = clampd(c.gear2, 0.7, 3.0);
+    c.gear1 = clampd(c.gear1, 0.7, 4.5);
+    c.gear2 = clampd(c.gear2, 0.7, 3.5);
     c.gear3 = clampd(c.gear3, 0.7, 2.4);
     c.gear4 = clampd(c.gear4, 0.65, 2.0);
     c.frontSprocket = clampd(c.frontSprocket, 10.0, 20.0);
@@ -1312,7 +1312,7 @@ void EngineSim::step(double dt) {
         // Closed-loop idle air control: cold engines idle faster; PI keeps the
         // throttle-closed engine at the target without touching fuel metering.
         if (XRM_IAC_ENABLE && running_) {
-            idleTargetRpm_ = 1500.0 + 260.0 * clampd((365.0 - y_[CHT]) / 65.0, 0.0, 1.0);
+            idleTargetRpm_ = 1500.0 + 150.0 * clampd((365.0 - y_[CHT]) / 65.0, 0.0, 1.0);
             if (starterEngaged_ || kickActive_) {
                 // Cranking air schedule: a fixed partial opening keeps the mixture
                 // ignitable until the engine catches, then the PI loop takes over.

@@ -1,6 +1,6 @@
 // JNI bridge: one lock-free telemetry seqlock for Kotlin (polled at 60 FPS) and
 // one lock-free SPSC excitation ring for Oboe. No allocation on the physics/audio
-// hot paths. Kotlin methods live in com.xrm110.dynolab.NativeBridge.
+// hot paths. Kotlin methods live in com.virtualdynogarage.app.NativeBridge.
 #include "audio_engine.h"
 #include "engine_sim.h"
 
@@ -316,35 +316,35 @@ NativeEngine* fromHandle(jlong h) { return reinterpret_cast<NativeEngine*>(h); }
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeCreate(JNIEnv*, jobject) {
+JNIEXPORT jlong JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeCreate(JNIEnv*, jobject) {
     auto* engine = new NativeEngine();
     return reinterpret_cast<jlong>(engine);
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeDestroy(JNIEnv*, jobject, jlong h) {
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeDestroy(JNIEnv*, jobject, jlong h) {
     delete fromHandle(h);
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeSetActive(JNIEnv*, jobject,
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeSetActive(JNIEnv*, jobject,
                                                                            jlong h, jboolean on) {
     if (auto* e = fromHandle(h)) e->setActive(on == JNI_TRUE);
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeSetControls(
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeSetControls(
     JNIEnv*, jobject, jlong h, jfloat throttle, jfloat dynoLoad, jint gear) {
     if (auto* e = fromHandle(h)) e->setControls(throttle, dynoLoad, gear);
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeSetRunning(JNIEnv*, jobject,
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeSetRunning(JNIEnv*, jobject,
                                                                             jlong h, jboolean r) {
     if (auto* e = fromHandle(h)) e->setRunning(r == JNI_TRUE);
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeKick(JNIEnv*, jobject, jlong h) {
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeKick(JNIEnv*, jobject, jlong h) {
     if (auto* e = fromHandle(h)) e->kick();
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeSetAudio(JNIEnv*, jobject,
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeSetAudio(JNIEnv*, jobject,
                                                                           jlong h, jboolean muted,
                                                                           jfloat volume) {
     if (auto* e = fromHandle(h)) {
@@ -353,7 +353,7 @@ JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeSetAudio(JNIEn
     }
 }
 
-JNIEXPORT jboolean JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeGetPreset(
+JNIEXPORT jboolean JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeGetPreset(
     JNIEnv* env, jobject, jint index, jfloatArray out) {
     if (!out || env->GetArrayLength(out) < kConfigFields) return JNI_FALSE;
     float buf[kConfigFields];
@@ -362,7 +362,7 @@ JNIEXPORT jboolean JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeGetPreset(
     return JNI_TRUE;
 }
 
-JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeApplyConfig(
+JNIEXPORT void JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeApplyConfig(
     JNIEnv* env, jobject, jlong h, jfloatArray values) {
     auto* e = fromHandle(h);
     if (!e || !values || env->GetArrayLength(values) < kConfigFields) return;
@@ -371,7 +371,7 @@ JNIEXPORT void JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeApplyConfig(
     e->applyConfigFloats(buf);
 }
 
-JNIEXPORT jboolean JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeGetSnapshot(
+JNIEXPORT jboolean JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeGetSnapshot(
     JNIEnv* env, jobject, jlong h, jdoubleArray out) {
     auto* e = fromHandle(h);
     if (!e || !out || env->GetArrayLength(out) < kSnapshotFields) return JNI_FALSE;
@@ -381,7 +381,7 @@ JNIEXPORT jboolean JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeGetSnapsho
     return JNI_TRUE;
 }
 
-JNIEXPORT jint JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeRunDynoSweep(
+JNIEXPORT jint JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeRunDynoSweep(
     JNIEnv* env, jobject, jlong h, jdoubleArray out) {
     auto* e = fromHandle(h);
     if (!e || !out) return 0;
@@ -394,7 +394,7 @@ JNIEXPORT jint JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeRunDynoSweep(
     return count;
 }
 
-JNIEXPORT jstring JNICALL Java_com_xrm110_dynolab_NativeBridge_nativeGetDiagnostics(JNIEnv* env,
+JNIEXPORT jstring JNICALL Java_com_virtualdynogarage_app_NativeBridge_nativeGetDiagnostics(JNIEnv* env,
                                                                                     jobject,
                                                                                     jlong h) {
     auto* e = fromHandle(h);

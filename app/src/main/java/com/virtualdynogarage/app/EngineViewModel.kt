@@ -1,4 +1,4 @@
-package com.xrm110.dynolab
+package com.virtualdynogarage.app
 
 import android.app.Application
 import android.view.Choreographer
@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Owns the native engine handle. The physics solver runs in its own C++ thread at
@@ -23,6 +25,12 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
     private val choreographer = Choreographer.getInstance()
     private var frameScheduled = false
     private var autoStarted = false
+    private val prefs = app.getSharedPreferences("virtual_dyno_garage", 0)
+
+    var savedBuilds by mutableStateOf<List<SavedBuild>>(emptyList())
+        private set
+    var buildNameDraft by mutableStateOf("")
+        private set
 
     var snapshot by mutableStateOf(EngineSnapshot())
         private set
@@ -60,7 +68,15 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         handle = NativeBridge.nativeCreate()
-        loadPreset(0, sweepAfter = false)
+        loadSavedBuilds()
+        loadPreset(0, sweepAfter = false, persist = false)
+        // Restore the last working build (sliders are persisted on every edit and
+        // when backgrounding). A fresh install starts from stock defaults.
+        prefs.getString(KEY_CURRENT, null)?.let { decodeConfig(it) }?.let { restored ->
+            config = restored
+            presetIndex = -1
+            NativeBridge.nativeApplyConfig(handle, restored.toFloatArray())
+        }
         runDyno()
     }
 
@@ -85,7 +101,106 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             choreographer.removeFrameCallback(frameCallback)
             frameScheduled = false
+            persistCurrentConfig()
         }
+    }
+
+    // ------------------------------------------------------------ build library
+    private fun encodeConfig(cfg: EngineConfig): String {
+        val arr = JSONArray()
+        cfg.toFloatArray().forEach { arr.put(it.toDouble()) }
+        return arr.toString()
+    }
+
+    private fun decodeConfig(text: String): EngineConfig? = try {
+        val arr = JSONArray(text)
+        if (arr.length() != NativeBridge.CONFIG_FIELDS) null
+        else EngineConfig.fromFloatArray(FloatArray(NativeBridge.CONFIG_FIELDS) { arr.getDouble(it).toFloat() })
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun persistCurrentConfig() {
+        prefs.edit().putString(KEY_CURRENT, encodeConfig(config)).apply()
+    }
+
+    private fun persistSavedBuilds() {
+        val arr = JSONArray()
+        savedBuilds.forEach { b ->
+            val o = JSONObject()
+            o.put("id", b.id)
+            o.put("name", b.name)
+            o.put("savedAt", b.savedAt)
+            val vals = JSONArray()
+            b.config.toFloatArray().forEach { vals.put(it.toDouble()) }
+            o.put("values", vals)
+            arr.put(o)
+        }
+        prefs.edit().putString(KEY_SAVED, arr.toString()).apply()
+    }
+
+    private fun loadSavedBuilds() {
+        val text = prefs.getString(KEY_SAVED, null) ?: return
+        try {
+            val arr = JSONArray(text)
+            val out = ArrayList<SavedBuild>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val vals = o.optJSONArray("values") ?: continue
+                if (vals.length() != NativeBridge.CONFIG_FIELDS) continue
+                val floats = FloatArray(NativeBridge.CONFIG_FIELDS) { vals.getDouble(it).toFloat() }
+                out += SavedBuild(
+                    id = o.optString("id", i.toString()),
+                    name = o.optString("name", "Build ${i + 1}"),
+                    config = EngineConfig.fromFloatArray(floats),
+                    savedAt = o.optLong("savedAt", 0L),
+                )
+            }
+            savedBuilds = out
+        } catch (_: Exception) {
+            savedBuilds = emptyList()
+        }
+    }
+
+    fun updateBuildNameDraft(value: String) {
+        buildNameDraft = value.take(40)
+    }
+
+    /** Saves the current working build under a name; same-name saves overwrite. */
+    fun saveCurrentBuild() {
+        val name = buildNameDraft.trim()
+        if (name.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val existing = savedBuilds.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        val entry = SavedBuild(
+            id = existing?.id ?: now.toString(),
+            name = name,
+            config = config,
+            savedAt = now,
+        )
+        savedBuilds = listOf(entry) + savedBuilds.filterNot { it.id == entry.id }
+        buildNameDraft = ""
+        persistSavedBuilds()
+        persistCurrentConfig()
+    }
+
+    fun applySavedBuild(id: String) {
+        val entry = savedBuilds.firstOrNull { it.id == id } ?: return
+        config = entry.config
+        presetIndex = -1
+        NativeBridge.nativeApplyConfig(handle, entry.config.toFloatArray())
+        persistCurrentConfig()
+        runDyno()
+    }
+
+    fun deleteSavedBuild(id: String) {
+        savedBuilds = savedBuilds.filterNot { it.id == id }
+        persistSavedBuilds()
+    }
+
+    private companion object {
+        const val KEY_SAVED = "saved_builds_v1"
+        const val KEY_CURRENT = "current_build_v1"
     }
 
     private fun pushControls() {
@@ -137,19 +252,21 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
         NativeBridge.nativeSetAudio(handle, value, 0.85f)
     }
 
-    fun loadPreset(index: Int, sweepAfter: Boolean = true) {
+    fun loadPreset(index: Int, sweepAfter: Boolean = true, persist: Boolean = true) {
         val buf = FloatArray(NativeBridge.CONFIG_FIELDS)
         if (!NativeBridge.nativeGetPreset(index, buf)) return
         presetIndex = index.coerceIn(0, 2)
         val newConfig = EngineConfig.fromFloatArray(buf)
         config = newConfig
         NativeBridge.nativeApplyConfig(handle, buf)
+        if (persist) persistCurrentConfig()
         if (sweepAfter) runDyno()
     }
 
     fun applyConfig(newConfig: EngineConfig) {
         config = newConfig
         NativeBridge.nativeApplyConfig(handle, newConfig.toFloatArray())
+        persistCurrentConfig()
     }
 
     fun runDyno() {
@@ -178,6 +295,7 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         choreographer.removeFrameCallback(frameCallback)
+        persistCurrentConfig()
         if (handle != 0L) {
             NativeBridge.nativeSetActive(handle, false)
             NativeBridge.nativeDestroy(handle)

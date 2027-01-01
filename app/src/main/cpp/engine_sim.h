@@ -1,4 +1,4 @@
-// XRM 110 Physics & Dyno Lab — deterministic C++20 engine thermodynamics solver.
+// VirtualDynoGarage — deterministic C++20 engine thermodynamics solver.
 // All engine calculations are performed in double precision. No allocation happens
 // on the real-time stepping path.
 #pragma once
@@ -34,10 +34,10 @@ inline constexpr int kSnapshotFields = 57;
 // -----------------------------------------------------------------------------
 struct EngineConfig {
     // Bottom end
-    double boreMm = 50.0;
-    double strokeMm = 55.6;
+    double boreMm = 54.0;
+    double strokeMm = 55.5;
     double rodLengthMm = 100.0;
-    double compressionRatio = 9.0;
+    double compressionRatio = 9.1;
     double flywheelInertiaKgM2 = 0.0060;
 
     // Intake, air filter, carburettor
@@ -57,8 +57,8 @@ struct EngineConfig {
     double camLsaDeg = 105.0;
     double intakeValveMm = 25.0;
     double exhaustValveMm = 21.5;
-    double intakeLashMm = 0.05;
-    double exhaustLashMm = 0.10;
+    double intakeLashMm = 0.04;
+    double exhaustLashMm = 0.04;
     double valveSpringRateNPerMm = 28.0;
     double valveSpringPreloadN = 170.0;
 
@@ -77,14 +77,14 @@ struct EngineConfig {
     int exhaustType = 0;  // 0 Stock Quiet, 1 28 mm dB Killer, 2 Open Pipe
 
     // Drivetrain / external load
-    double primaryRatio = 3.50;
-    double gear1 = 2.80;
-    double gear2 = 1.80;
-    double gear3 = 1.30;
-    double gear4 = 1.00;
-    double frontSprocket = 15.0;
-    double rearSprocket = 39.0;
-    double totalMassKg = 175.0;
+    double primaryRatio = 4.059;
+    double gear1 = 4.059;
+    double gear2 = 2.833;
+    double gear3 = 1.706;
+    double gear4 = 0.958;
+    double frontSprocket = 14.0;
+    double rearSprocket = 36.0;
+    double totalMassKg = 151.0;
     double rollingResistance = 0.018;
     double roadGradePercent = 0.0;
     double dragCdA = 0.55;

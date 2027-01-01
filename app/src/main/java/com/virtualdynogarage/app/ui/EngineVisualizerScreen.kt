@@ -1,8 +1,9 @@
-package com.xrm110.dynolab.ui
+package com.virtualdynogarage.app.ui
 
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -40,10 +41,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xrm110.dynolab.EngineConfig
-import com.xrm110.dynolab.EngineSnapshot
-import com.xrm110.dynolab.EngineViewModel
-import com.xrm110.dynolab.ui.theme.LabColors
+import com.virtualdynogarage.app.EngineConfig
+import com.virtualdynogarage.app.EngineSnapshot
+import com.virtualdynogarage.app.EngineViewModel
+import com.virtualdynogarage.app.ui.theme.LabColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -58,11 +59,11 @@ private fun DrawScope.drawTag(paint: Paint, text: String, x: Float, y: Float, co
 }
 
 @Composable
-fun EngineVisualizerScreen(vm: EngineViewModel, modifier: Modifier = Modifier) {
+fun EngineVisualizerScreen(vm: EngineViewModel, scrollState: ScrollState, modifier: Modifier = Modifier) {
     val s = vm.snapshot
     val cfg = vm.config
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         EngineCrossSection(s, cfg)

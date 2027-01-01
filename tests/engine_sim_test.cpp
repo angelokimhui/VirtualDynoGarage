@@ -43,11 +43,13 @@ double stockPowerHp() {
 
 TEST(EngineConfig, PresetsAreSanitisedAndHaveExpectedDisplacement) {
     const EngineConfig stock = EngineConfig::preset(0);
-    EXPECT_NEAR(stock.boreMm, 50.0, 1e-9);
-    EXPECT_NEAR(stock.strokeMm, 55.6, 1e-9);
-    EXPECT_NEAR(stock.compressionRatio, 9.0, 1e-9);
+    EXPECT_NEAR(stock.boreMm, 54.0, 1e-9);
+    EXPECT_NEAR(stock.strokeMm, 55.5, 1e-9);
+    EXPECT_NEAR(stock.compressionRatio, 9.1, 1e-9);
     const double vdCc = 0.25 * kPi * stock.boreMm * stock.boreMm * stock.strokeMm / 1000.0;
-    EXPECT_NEAR(vdCc, 109.2, 0.3);
+    EXPECT_NEAR(vdCc, 127.1, 0.3);
+    EXPECT_NEAR(stock.intakeLashMm, 0.04, 1e-9);
+    EXPECT_NEAR(stock.exhaustLashMm, 0.04, 1e-9);
 
     const EngineConfig street = EngineConfig::preset(1);
     const EngineConfig race = EngineConfig::preset(2);

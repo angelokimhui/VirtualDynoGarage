@@ -5,12 +5,12 @@ plugins {
 }
 
 android {
-    namespace = "com.xrm110.dynolab"
+    namespace = "com.virtualdynogarage.app"
     compileSdk = 35
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = "com.xrm110.dynolab"
+        applicationId = "com.virtualdynogarage.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

@@ -1,13 +1,13 @@
-package com.xrm110.dynolab
+package com.virtualdynogarage.app
 
 import kotlin.math.PI
 
 /** 45-field build sheet. Field order is the native ABI (see jni_bridge.cpp). */
 data class EngineConfig(
-    val boreMm: Double = 50.0,
-    val strokeMm: Double = 55.6,
+    val boreMm: Double = 54.0,
+    val strokeMm: Double = 55.5,
     val rodLengthMm: Double = 100.0,
-    val compressionRatio: Double = 9.0,
+    val compressionRatio: Double = 9.1,
     val flywheelInertiaKgM2: Double = 0.0060,
     val intakeRunnerDiaMm: Double = 24.0,
     val intakeRunnerLengthMm: Double = 120.0,
@@ -23,8 +23,8 @@ data class EngineConfig(
     val camLsaDeg: Double = 105.0,
     val intakeValveMm: Double = 25.0,
     val exhaustValveMm: Double = 21.5,
-    val intakeLashMm: Double = 0.05,
-    val exhaustLashMm: Double = 0.10,
+    val intakeLashMm: Double = 0.04,
+    val exhaustLashMm: Double = 0.04,
     val valveSpringRateNPerMm: Double = 28.0,
     val valveSpringPreloadN: Double = 170.0,
     val cdiType: Int = 0,
@@ -37,14 +37,14 @@ data class EngineConfig(
     val headerIdMm: Double = 25.0,
     val headerLengthMm: Double = 450.0,
     val exhaustType: Int = 0,
-    val primaryRatio: Double = 3.50,
-    val gear1: Double = 2.80,
-    val gear2: Double = 1.80,
-    val gear3: Double = 1.30,
-    val gear4: Double = 1.00,
-    val frontSprocket: Double = 15.0,
-    val rearSprocket: Double = 39.0,
-    val totalMassKg: Double = 175.0,
+    val primaryRatio: Double = 4.059,
+    val gear1: Double = 4.059,
+    val gear2: Double = 2.833,
+    val gear3: Double = 1.706,
+    val gear4: Double = 0.958,
+    val frontSprocket: Double = 14.0,
+    val rearSprocket: Double = 36.0,
+    val totalMassKg: Double = 151.0,
     val rollingResistance: Double = 0.018,
     val roadGradePercent: Double = 0.0,
     val dragCdA: Double = 0.55,
@@ -110,6 +110,27 @@ data class EngineConfig(
             )
         }
     }
+}
+
+/** A named, persistent build sheet saved for future reference. */
+data class SavedBuild(
+    val id: String,
+    val name: String,
+    val config: EngineConfig,
+    val savedAt: Long,
+)
+
+/** Visible data plate of the 127.1 cc air-cooled stock single. Output/power figures
+ *  are deliberately omitted: the solver derives those, nothing is hard-coded. */
+object StockReference {
+    val lines: List<String> = listOf(
+        "Stock data plate: 127.1 cc air-cooled single · bore 54.0 × stroke 55.5 mm · CR 9.1:1",
+        "Idle 1500 ± 150 RPM · valve clearance 0.03–0.05 mm (intake & exhaust)",
+        "Spark plug A7TC · gap 0.6–0.8 mm · dry weight 91 kg · max load 150 kg incl. rider",
+        "Overall 1960 × 660 × 1115 mm · wheelbase 1300 mm · tyres 70/90-17 / 100/80-17",
+        "Primary 4.059:1 · gears 4.059 / 2.833 / 1.706 / 0.958 :1 · sprockets 14:36",
+        "Ignition C.D.I · battery 12 V 5 Ah · oil 0.9 L · fuel tank 4.5 L",
+    )
 }
 
 /** Live 60 Hz telemetry decoded from the JNI seqlock snapshot. */

@@ -1,4 +1,4 @@
-package com.xrm110.dynolab.ui
+package com.virtualdynogarage.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -36,7 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xrm110.dynolab.ui.theme.LabColors
+import com.virtualdynogarage.app.ui.theme.LabColors
 import java.util.Locale
 
 fun fmt(v: Double, decimals: Int = 1): String = String.format(Locale.US, "%.${decimals}f", v)

@@ -1,4 +1,4 @@
-package com.xrm110.dynolab
+package com.virtualdynogarage.app
 
 /** Thin JNI surface. All hot-path data crosses as pre-allocated primitive arrays. */
 object NativeBridge {
