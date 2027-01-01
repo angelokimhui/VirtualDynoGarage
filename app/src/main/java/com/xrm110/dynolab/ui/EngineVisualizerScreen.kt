@@ -158,7 +158,7 @@ private fun EngineCrossSection(s: EngineSnapshot, cfg: EngineConfig) {
             val baseGas = when {
                 exhaustOpen -> Color(0xFFB65428)
                 intakeOpen -> Color(0xFF128CB8)
-                explicitStrokeColor(power, exhaustStroke, intakeStroke, s.airboxPressureBar)
+                else -> explicitStrokeColor(power, exhaustStroke, intakeStroke, s.airboxPressureBar)
             }
             val gasLeft = crownX.coerceIn(blockLeft, xHead)
             val gasWidth = (xHead - gasLeft).coerceAtLeast(0f)
