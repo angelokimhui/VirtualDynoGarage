@@ -1,0 +1,18 @@
+# Android / Gradle
+.gradle/
+local.properties
+*.iml
+.idea/
+build/
+**/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Native host tests
+build-native-tests/
+dist/
+
+# OS / editors
+.DS_Store
+*.swp
