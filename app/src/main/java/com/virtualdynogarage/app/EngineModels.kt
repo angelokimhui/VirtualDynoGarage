@@ -127,6 +127,7 @@ object StockReference {
         "Stock data plate: 127.1 cc air-cooled single · bore 54.0 × stroke 55.5 mm · CR 9.1:1",
         "Idle 1500 ± 150 RPM · valve clearance 0.03–0.05 mm (intake & exhaust)",
         "Spark plug A7TC · gap 0.6–0.8 mm · dry weight 91 kg · max load 150 kg incl. rider",
+        "Carburettor model: cable-operated piston/slide (PZ27-style), not CV. Venturi = narrow throat, not outer bore.",
         "Overall 1960 × 660 × 1115 mm · wheelbase 1300 mm · tyres 70/90-17 / 100/80-17",
         "Primary 4.059:1 · gears 4.059 / 2.833 / 1.706 / 0.958 :1 · sprockets 14:36",
         "Ignition C.D.I · battery 12 V 5 Ah · oil 0.9 L · fuel tank 4.5 L",

@@ -658,8 +658,10 @@ void EngineSim::flowsFromState(const double* y, FlowState& f) const {
     }
 
     // Venturi + throttle plate in series: the smaller effective area dominates.
-    // Nearly closed butterfly at 0 % (0.4 deg stop); all idle air is supplied by
-    // the idle air control valve below. 100 % maps to a full 90 deg bore.
+    // Equivalent throttle restriction for a cable-operated piston/slide carb
+    // (PZ27-style, not CV): throttle position directly opens the slide/needle.
+    // Nearly closed at 0 % (0.4 deg stop) and fully open at 100 %; idle air is
+    // supplied by the IAC bypass below.
     const double beta = deg2rad(0.4 + 89.6 * throttle_);
     const double plate = clampd(1.0 - std::cos(beta), 0.0, 1.0);
     const double throttleEffA = 0.95 * d_.venturiArea * plate;

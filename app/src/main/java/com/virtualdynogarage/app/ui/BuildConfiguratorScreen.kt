@@ -119,7 +119,13 @@ fun BuildConfiguratorScreen(vm: EngineViewModel, scrollState: ScrollState, modif
 
         // ------------------------------------------------------ INTAKE / CARB
         PanelCard {
-            SectionHeader("Intake & Carburettor", accent = LabColors.Cyan)
+            SectionHeader("Intake & Carburettor · Piston/Slide", accent = LabColors.Cyan)
+            Text(
+                "Direct cable-operated piston/slide carburettor (PZ27-style), not a CV carb: throttle position directly lifts the slide and needle. Enter the narrow venturi throat (about 24 mm on a PZ27), not the 27 mm outer bore.",
+                style = MaterialTheme.typography.bodySmall,
+                color = LabColors.Muted,
+            )
+            Spacer(Modifier.height(4.dp))
             LabSlider("Intake runner diameter", len(cfg.intakeRunnerDiaMm), cfg.intakeRunnerDiaMm, 18.0..36.0, { update(cfg.copy(intakeRunnerDiaMm = it)) }, accent = LabColors.Cyan)
             LabSlider("Intake runner length", len(cfg.intakeRunnerLengthMm, 0), cfg.intakeRunnerLengthMm, 40.0..300.0, { update(cfg.copy(intakeRunnerLengthMm = it)) }, accent = LabColors.Cyan)
             Text("Air filter / airbox", style = MaterialTheme.typography.bodySmall, color = LabColors.Muted)

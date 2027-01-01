@@ -100,6 +100,7 @@ The default Stock preset replicates the visible data plate of the 127.1 cc air-c
 
 ## Modelling notes
 
+- The carburettor model is a **cable-operated piston/slide carburettor (PZ27-style), not a CV carburettor**: throttle input directly lifts the slide/needle and opens the throttle path, with no vacuum-operated slide lag. The venturi field is the narrow metering throat (~24 mm on a PZ27), not the 27 mm bore. The flow path uses an equivalent throttle-area curve rather than an exact round-slide cutaway CAD geometry.
 - The gas model is a 0-D filling-and-emptying model with 1-D wave excitation: control volumes are well mixed; exhaust header length matters through volume and the audio waveguide. It is built for interactive what-if exploration and physics/audio coupling, not as a replacement for 3-D CFD or a full method-of-characteristics code.
 - Octane response uses a calibrated Douaud–Eyzat induction correlation; mixture stochasticity is a Gaussian cycle-to-cycle quality factor whose variance grows toward the lean/rich limits.
 - The dyno sweep is a real simulation (not a lookup table): 31–46 locked-RPM points, each warmed up and cycle-averaged, plus a 19-point part-throttle map. It runs off the UI thread.
