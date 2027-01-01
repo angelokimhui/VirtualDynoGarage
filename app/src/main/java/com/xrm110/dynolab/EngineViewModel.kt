@@ -83,7 +83,7 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
             }
             scheduleFrame()
         } else {
-            choreographer.removeCallbacks(frameCallback)
+            choreographer.removeFrameCallback(frameCallback)
             frameScheduled = false
         }
     }
@@ -177,7 +177,7 @@ class EngineViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        choreographer.removeCallbacks(frameCallback)
+        choreographer.removeFrameCallback(frameCallback)
         if (handle != 0L) {
             NativeBridge.nativeSetActive(handle, false)
             NativeBridge.nativeDestroy(handle)
