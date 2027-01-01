@@ -1834,6 +1834,21 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
         }
     }
 
+    // --- Valve lash: lost motion, noise and float margin
+    {
+        const double lashI = cfg.intakeLashMm;
+        const double lashE = cfg.exhaustLashMm;
+        const double lashMax = std::max(lashI, lashE);
+        if (lashMax > 0.0601) {
+            addDiag(lashMax > 0.10 ? DIAG_WARN : DIAG_INFO,
+                    fmt("Valve lash I %.2f / E %.2f mm is looser than the stock 0.03-0.05 mm cap: clearance is subtracted from lift and shortens both ramp ends, ticking is louder and float margin tightens. Peak-power loss is small at this clearance; excessive lash mainly costs top-end breathing and valve-train life.",
+                        lashI, lashE));
+        } else {
+            addDiag(DIAG_INFO, fmt("Valve lash I %.2f / E %.2f mm (stock cap 0.03-0.05 mm): lash only trims lost motion from the lobe ramps, so peak power changes by a few tenths of a horsepower across 0.03-0.15 mm; its main effects are ticking level and valve-float margin.",
+                        lashI, lashE));
+        }
+    }
+
     // --- Part-throttle mixture zones
     auto rangeText = [&](size_t i0, size_t i1) {
         const int a = static_cast<int>(std::lround((0.10 + 0.05 * static_cast<double>(i0)) * 100.0));

@@ -100,6 +100,7 @@ The default Stock preset replicates the visible data plate of the 127.1 cc air-c
 
 ## Modelling notes
 
+- Valve lash is modelled as lost motion subtracted at both ends of the cam ramp, plus lash-scaled ticking in the synth. Within 0.03–0.15 mm its power effect is intentionally small (a few tenths of a hp); out-of-spec tight lash valve hang/burn is not modelled, while loose lash (>0.06 mm) is reported in the Dyno log.
 - The carburettor model is a **cable-operated piston/slide carburettor (PZ27-style), not a CV carburettor**: throttle input directly lifts the slide/needle and opens the throttle path, with no vacuum-operated slide lag. The venturi field is the narrow metering throat (~24 mm on a PZ27), not the 27 mm bore. The flow path uses an equivalent throttle-area curve rather than an exact round-slide cutaway CAD geometry.
 - The gas model is a 0-D filling-and-emptying model with 1-D wave excitation: control volumes are well mixed; exhaust header length matters through volume and the audio waveguide. It is built for interactive what-if exploration and physics/audio coupling, not as a replacement for 3-D CFD or a full method-of-characteristics code.
 - Octane response uses a calibrated Douaud–Eyzat induction correlation; mixture stochasticity is a Gaussian cycle-to-cycle quality factor whose variance grows toward the lean/rich limits.
