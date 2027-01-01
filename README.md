@@ -43,8 +43,9 @@ cmake --build build-native-tests && ctest --test-dir build-native-tests --output
   - Woschni-style wall heat transfer, integrated CHT and lagged EGT, Chen-Flynn friction, pumping work, starter/kick cranking, road load (mass, Crr, grade, CdA, gearing) and eddy-current dyno load.
   - Spark-cut rev limiter (stock 9,000 RPM vs racing 12,800 RPM), overrun exhaust afterfire in hot low-throttle operation.
 - **`audio_synth.*` / `audio_engine.*`** — pure DSP synth (host-testable) plus Oboe AAudio/OpenSL ES output.
-  - Exhaust waveguide excited by `(p_cyl − p_exh) × exhaust-valve lift` blowdown pulses, delay set by header length and live gas temperature; resonant body filter and muffler-dependent low-pass/bark shaping (Stock Quiet / 28 mm dB killer / open pipe).
-  - Velocity-tracking intake/carburettor noise roar scaled by throttle, RPM and venturi size; valvetrain ticks scaled by actual lash; starter/kick whine and compression chuffs; misfire sputter, limiter cuts, knock ping and afterfire/overrun backfires.
+  - Exhaust waveguide excited by `(p_cyl − p_exh) × exhaust-valve lift` blowdown pulses, delay set by header length and live gas temperature; resonant body filter and muffler-dependent low-pass/bark/presence shaping (Stock Quiet / 28 mm dB killer / open pipe). All filters use an unconditionally stable TPT state-variable topology, so the open-pipe 8.5–11.5 kHz path stays finite and is the loudest/brightest exhaust mode.
+  - **Engine mechanical-noise layer:** crank/cam/firing-order hum, broadband crankcase rumble, piston-slap impacts at TDC/BDC exciting 185 Hz skirt and 1.75 kHz fin resonances, primary-gear mesh whine scaled with RPM/load, cam-chain rustle and valvetrain ticks scaled by actual lash. It remains audible at closed throttle and when exhaust pulses are absent.
+  - Velocity-tracking intake/carburettor noise roar scaled by throttle, RPM and venturi size; starter/kick whine and compression chuffs; misfire sputter, limiter cuts, knock ping and afterfire/overrun backfires.
   - Zero allocations, no locks and no pre-recorded audio in the Oboe callback.
 - **`jni_bridge.cpp`** — flat `double[57]` snapshot via seqlock, atomic controls, lock-free audio ring, pinned config bridge, background dyno sweep entry points.
 

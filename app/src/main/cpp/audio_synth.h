@@ -75,18 +75,33 @@ public:
     uint32_t bufferedFrames() const { return ring_.available(); }
 
 private:
+    // Topology-preserving-transform state-variable filter (trapezoidal integrators).
+    // Unconditionally stable up to Nyquist, unlike the classic Chamberlin SVF whose
+    // cutoff had to stay below ~fs/6. This is what previously broke the open-pipe
+    // 7 kHz low-pass (output went NaN and the synth went silent).
     struct Svf {
-        float f = 0.2f, damp = 1.0f;
-        float lp = 0.0f, bp = 0.0f;
+        float g = 0.1f, k = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        float ic1 = 0.0f, ic2 = 0.0f;
+        float lp = 0.0f, bp = 0.0f, hp = 0.0f;
         void set(float fc, float q, float fs) {
-            const float clamped = fc < 20.0f ? 20.0f : (fc > fs * 0.24f ? fs * 0.24f : fc);
-            f = 2.0f * std::sin(3.14159265358979323846f * clamped / fs);
-            damp = 1.0f / (q < 0.2f ? 0.2f : q);
+            const float safeFs = fs > 1000.0f ? fs : 48000.0f;
+            const float clamped = fc < 20.0f ? 20.0f : (fc > safeFs * 0.45f ? safeFs * 0.45f : fc);
+            g = std::tan(3.14159265358979323846f * clamped / safeFs);
+            k = 1.0f / (q < 0.2f ? 0.2f : q);
+            a1 = 1.0f / (1.0f + g * (g + k));
+            a2 = g * a1;
+            a3 = g * a2;
         }
         inline void process(float in) {
-            lp += f * bp;
-            const float hp = in - lp - damp * bp;
-            bp += f * hp;
+            const float x = in < -8.0f ? -8.0f : (in > 8.0f ? 8.0f : in);
+            const float v3 = x - ic2;
+            const float v1 = a1 * ic1 + a2 * v3;
+            const float v2 = ic2 + a2 * ic1 + a3 * v3;
+            ic1 = 2.0f * v1 - ic1;
+            ic2 = 2.0f * v2 - ic2;
+            lp = v2;
+            bp = v1;
+            hp = x - k * v1 - v2;
         }
     };
 
@@ -119,11 +134,21 @@ private:
     float tickPhaseIn_ = 0.0f, tickPhaseEx_ = 0.0f;
     float starterPhase_ = 0.0f, popPhase_ = 0.0f, knockPhase_ = 0.0f;
 
+    // Mechanical engine-noise layer (crank/cam orders, piston slap, gear whine,
+    // cam-drive rustle and cooling-fin ring).
+    Svf mechRumble_, mechClatter_, mechSlap_, mechRing_, camRustle_;
+    float crankPhase_ = 0.0f, camPhase_ = 0.0f, whinePhase_ = 0.0f;
+    float slapEnv_ = 0.0f, slapLowPhase_ = 0.0f;
+    float mechGainSmooth_ = 0.0f;
+    int paramCounter_ = 0;
+    float lastSlap_ = 0.0f;
+
     // Exhaust path
-    Svf exhLp1_, exhLp2_, exhBody_;
+    Svf exhLp1_, exhLp2_, exhBody_, exhPresence_;
     int exhaustType_ = -1;
     float exhaustGain_ = 0.6f;
     float bodyMix_ = 0.35f;
+    float presenceMix_ = 0.0f;
     std::array<float, 4096> waveguide_{};
     int wgPos_ = 0;
     float wgFbLp_ = 0.0f;

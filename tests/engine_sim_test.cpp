@@ -239,6 +239,108 @@ TEST(DynoSweep, RacePresetMakesMorePowerThanStreetWhichMakesMoreThanStock) {
     EXPECT_GT(race, street * 1.25);
 }
 
+TEST(AudioSynth, MechanicalEngineNoiseIsAudibleWithoutExhaustPulses) {
+    AudioSynth synth;
+    float block[256];
+    double peak = 0.0, energy = 0.0;
+    bool finite = true;
+    int measured = 0;
+    float ca = 0.0f;
+    for (int b = 0; b < 360; ++b) {
+        for (int j = 0; j < 213; ++j) {
+            ExcitationFrame f;
+            f.rpm = 2600.0f;
+            f.throttle = 0.0f;
+            ca += 6.2831853f * (2600.0f / 60.0f) / 40000.0f;
+            if (ca > 12.56637f) ca -= 12.56637f;
+            f.cycleAngleRad = ca;
+            f.cylPressurePa = 101325.0f;
+            f.exhPressurePa = 101325.0f;
+            f.intakePressurePa = 101325.0f;
+            f.exhTempK = 500.0f;
+            f.intakeLiftMm = f.exhaustLiftMm = 0.0f;  // no exhaust blowdown excitation
+            f.flags = A_RUNNING;
+            f.exhaustType = 2;
+            f.venturiMm = 20.0f;
+            f.headerLengthMm = 450.0f;
+            f.lashIntakeMm = 0.05f;
+            f.lashExhaustMm = 0.10f;
+            synth.pushFrame(f);
+        }
+        synth.render(block, 256, 0.85f);
+        if (b >= 120) {
+            for (float x : block) {
+                if (!std::isfinite(x)) finite = false;
+                peak = std::max(peak, static_cast<double>(std::abs(x)));
+                energy += static_cast<double>(x) * x;
+            }
+            ++measured;
+        }
+    }
+    const double rms = std::sqrt(energy / (static_cast<double>(measured) * 256.0));
+    EXPECT_TRUE(finite);
+    EXPECT_GT(peak, 0.02);
+    EXPECT_GT(rms, 0.004);
+    EXPECT_LE(peak, 1.0);
+}
+
+TEST(AudioSynth, OpenPipeProducesStableLoudAudioInsteadOfNaN) {
+    auto renderPipe = [](int exhaustType) {
+        AudioSynth synth;
+        float block[256];
+        double peak = 0.0, energy = 0.0;
+        bool finite = true;
+        int measured = 0;
+        float ca = 0.0f;
+        for (int b = 0; b < 420; ++b) {
+            for (int j = 0; j < 213; ++j) {
+                ExcitationFrame f;
+                f.rpm = 6000.0f;
+                f.throttle = 1.0f;
+                ca += 6.2831853f * (6000.0f / 60.0f) / 40000.0f;
+                if (ca > 12.56637f) ca -= 12.56637f;
+                f.cycleAngleRad = ca;
+                const bool evo = ca > 2.0f && ca < 4.5f;
+                f.exhaustLiftMm = evo ? 5.0f * std::sin((ca - 2.0f) / 2.5f * 3.14159265f) : 0.0f;
+                f.intakeLiftMm = (ca > 8.0f && ca < 10.0f) ? 4.0f : 0.0f;
+                f.cylPressurePa = ca < 2.0f ? 4000000.0f : 1200000.0f;
+                f.exhPressurePa = 110000.0f;
+                f.exhTempK = 900.0f;
+                f.intakePressurePa = 95000.0f;
+                f.flags = A_RUNNING;
+                f.exhaustType = exhaustType;
+                f.venturiMm = 20.0f;
+                f.headerLengthMm = 450.0f;
+                f.lashIntakeMm = 0.05f;
+                f.lashExhaustMm = 0.10f;
+                synth.pushFrame(f);
+            }
+            synth.render(block, 256, 0.85f);
+            if (b >= 120) {
+                for (float x : block) {
+                    if (!std::isfinite(x)) finite = false;
+                    peak = std::max(peak, static_cast<double>(std::abs(x)));
+                    energy += static_cast<double>(x) * x;
+                }
+                ++measured;
+            }
+        }
+        struct Out { bool finite; double peak; double rms; } o{};
+        o.finite = finite;
+        o.peak = peak;
+        o.rms = std::sqrt(energy / (static_cast<double>(measured) * 256.0));
+        return o;
+    };
+    const auto stock = renderPipe(0);
+    const auto open = renderPipe(2);
+    EXPECT_TRUE(stock.finite);
+    EXPECT_TRUE(open.finite);
+    EXPECT_GT(open.peak, 0.2);
+    EXPECT_GT(open.rms, 0.05);
+    EXPECT_GT(open.rms, stock.rms);  // the open pipe must not lose level
+    EXPECT_LE(open.peak, 1.0);
+}
+
 TEST(AudioSynth, RendersFiniteNonSilentProceduralAudioFromLivePhysics) {
     EngineSim sim(EngineConfig::preset(0), 77);
     sim.setControls(0.0, 0.0, 0, true);
