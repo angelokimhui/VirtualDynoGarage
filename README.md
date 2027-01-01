@@ -108,6 +108,10 @@ The default Stock preset replicates the visible data plate of the 127.1 cc air-c
 - Street and Race presets are starting points and deliberately surface real trade-offs in diagnostics rather than hiding them.
 - Oboe is fetched at CMake configure time; the first CI/local build needs network access to GitHub.
 
+- Physics references: isentropic orifice flow, exact crank-slider kinematics, Wiebe heat release, Woschni wall heat transfer (2.28 / 6.18 piston-speed coefficients plus the combustion term), Chen-Flynn friction and Douaud-Eyzat autoignition (published constant with an explicit 2.0 calibration multiplier in `engine_sim.h`).
+- Dyno points are measured on a warm engine: head and EGT temperatures are settled during the warm-up cycles. Gauges in the sweep are cycle averages.
+- Known simplification: the working gas has a constant ratio of specific heats (1.4), so peak cylinder temperature and pressure are optimistic.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

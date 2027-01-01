@@ -18,6 +18,7 @@ Telemetry runLocked(const EngineConfig& cfg, double rpm, double throttle, int cy
     EngineSim sim(cfg, seed);
     sim.setSpeedLock(true, rpm);
     sim.setControls(throttle, 0.0, 0, true);
+    sim.preheat(430.0, 800.0);  // same warm start as a dyno point
     uint64_t last = sim.completedCycles();
     int done = 0;
     int guard = 0;
@@ -87,9 +88,9 @@ TEST(EngineSim, CrankSliderReachesTdcAndBdcAndMeanPistonSpeedIsExact) {
         meanSpeed = t.v[S_MEAN_PISTON_SPEED_MPS];
     }
     EXPECT_NEAR(minPos, 0.0, 0.5);
-    EXPECT_NEAR(maxPos, 55.6, 0.5);
-    EXPECT_NEAR(meanSpeed, 2.0 * 0.0556 * (6000.0 / 60.0), 1e-6);
-    const double expectedRodAngle = std::asin((55.6 * 0.5) / 100.0);
+    EXPECT_NEAR(maxPos, 55.5, 0.05);
+    EXPECT_NEAR(meanSpeed, 2.0 * 0.0555 * (6000.0 / 60.0), 1e-6);
+    const double expectedRodAngle = std::asin((55.5 * 0.5) / 100.0);
     EXPECT_NEAR(maxRodAngle, expectedRodAngle, 0.01);
     EXPECT_GT(maxAccel, 1000.0);
 }
@@ -103,8 +104,9 @@ TEST(EngineSim, StockEngineMakesRealisticWideOpenThrottleTorque) {
     EXPECT_LT(full.v[S_VE], 1.05);
     EXPECT_GT(full.v[S_AFR], 10.5);
     EXPECT_LT(full.v[S_AFR], 15.5);
-    EXPECT_NEAR(full.v[S_MEAN_PISTON_SPEED_MPS], 11.12, 0.02);
-    EXPECT_GT(full.v[S_CYL_PRESSURE_BAR], 10.0);
+    EXPECT_NEAR(full.v[S_MEAN_PISTON_SPEED_MPS], 11.10, 0.02);
+    // The snapshot is taken at the spark, part-way up the compression stroke.
+    EXPECT_GT(full.v[S_CYL_PRESSURE_BAR], 5.0);
     EXPECT_TRUE(std::isfinite(full.v[S_POWER_HP]));
 
     // Part throttle must produce less torque and a throttled manifold.
@@ -368,4 +370,33 @@ TEST(AudioSynth, RendersFiniteNonSilentProceduralAudioFromLivePhysics) {
     EXPECT_LE(peak, 1.0);
     EXPECT_GT(energy, 1e-4);
     EXPECT_LT(synth.bufferedFrames(), 2000u);  // latency stays bounded
+}
+
+TEST(Formulas, CamReachesTheConfiguredValveLift) {
+    EngineSim sim(EngineConfig::preset(0), 3);
+    sim.setSpeedLock(true, 3000.0);
+    sim.setControls(1.0, 0.0, 0, true);
+    double camIn = 0.0, camEx = 0.0;
+    for (int i = 0; i < 8000; ++i) {
+        sim.stepFixed();
+        const Telemetry t = sim.telemetry();
+        camIn = std::max(camIn, t.v[S_INTAKE_CAM_MM]);
+        camEx = std::max(camEx, t.v[S_EXHAUST_CAM_MM]);
+    }
+    const EngineConfig c = EngineConfig::preset(0);
+    EXPECT_NEAR(camIn, c.camLiftIntakeMm - c.intakeLashMm, 0.01);
+    EXPECT_NEAR(camEx, c.camLiftExhaustMm - c.exhaustLashMm, 0.01);
+}
+
+TEST(Formulas, StockSweepRunsWarmAndBelowAmbientManifoldPressure) {
+    const DynoSweepResult res = EngineSim::runDynoSweep(EngineConfig::preset(0));
+    for (const auto& p : res.points) {
+        EXPECT_LT(p[D_MAP_KPA], 101.4);
+        EXPECT_LT(p[D_KNOCK_INTEGRAL_MAX], 0.85);
+        EXPECT_LT(p[D_VALVE_FLOAT_SEVERITY], 0.015);
+        if (p[D_RPM] >= 4000.0) {
+            EXPECT_GT(p[D_EGT_C], 400.0);
+            EXPECT_GT(p[D_CHT_C], 130.0);
+        }
+    }
 }

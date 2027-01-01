@@ -23,6 +23,17 @@ inline constexpr double kRhoAmb = kPAmb / (kGasR * kTAmb);
 inline constexpr double kRhoFuel = 740.0;  // kg/m3
 inline constexpr double kTFuel = 310.0;    // K, carburetted fuel charge temperature
 
+// Cam lobe: lift fraction = 0.5(1-cos x) + kCamHarmonic*sin^2 x, x = 0..2pi.
+// The peak is exactly 1.0 at the nose for any kCamHarmonic <= 0.25.
+inline constexpr double kCamHarmonic = 0.20;
+// Polytropic index of the unburned charge (real mixtures: about 1.30-1.35).
+inline constexpr double kUnburnedPolytropic = 1.32;
+
+// Multiplier on the published Douaud-Eyzat delay. The correlation comes from CFR
+// test engines and over-predicts knock here; 2.0 keeps the stock build
+// (CR 9.1, 95 RON) clear while CR 13 on 91 RON with advanced spark still knocks.
+inline constexpr double kKnockDelayCalibration = 2.0;
+
 inline constexpr double kSimulationStepSeconds = 25.0e-6;  // 40 kHz RK4
 inline constexpr int kDynoStride = 20;
 inline constexpr int kMaxDynoPoints = 96;
@@ -281,6 +292,15 @@ public:
     double time() const { return simTime_; }
     uint64_t completedCycles() const { return completedCycles_; }
 
+    // Averages over the last completed cycle (pressure gauges, float peak).
+    double lastCycleMapPa() const { return lastCycle_.mapPa; }
+    double lastCycleAirboxPa() const { return lastCycle_.airboxPa; }
+    double lastCycleFloatSeverity() const { return lastCycle_.valveFloatSeverity; }
+    // Moves head and EGT-probe temperatures toward their steady values for the
+    // last cycle, so that a short dyno point represents a warm engine.
+    void settleThermals(double relax);
+    void preheat(double chtK, double egtK);
+
     // Offline full-throttle sweep + part-throttle diagnostic map.
     static DynoSweepResult runDynoSweep(const EngineConfig& cfg);
 
@@ -345,6 +365,7 @@ private:
         double misfireCount = 0, valveFloatSeverity = 0, afterfireCount = 0;
         double airMassKg = 0, fuelMassKg = 0, durationS = 0;
         double heatToChtW = 0;
+        double mapPa = kPAmb, airboxPa = kPAmb, exhGasTempK = kTAmb;
     };
 
     struct CombustionState {
@@ -412,6 +433,7 @@ private:
     double accPeakPressure_ = 0.0, accKnockMax_ = 0.0, accFloatSeverity_ = 0.0;
     double accMisfires_ = 0.0, accAfterfires_ = 0.0, accResidual_ = 0.0;
     double accHeatToCht_ = 0.0;
+    double accMapInt_ = 0.0, accAirboxInt_ = 0.0, accExhTempInt_ = 0.0;
     double lastGasTorque_ = 0.0, lastFricTorque_ = 0.0;
     CycleStats lastCycle_{};
     uint64_t completedCycles_ = 0;
@@ -434,6 +456,7 @@ private:
     double frictionTorqueAt(double omega, double peakPressurePa) const;
     double coolingConductanceWPerK(double omega) const;
     double gasTorqueAt(const double* y) const;
+    double woschniCoeff(double theta, double omega, double pCyl, double tCyl) const;
     double alphaAt(const double* y) const;
     double omegaDerivAt(const double* y) const;
     double loadTorqueAndInertia(double omega, double& tLoad, double& inertia) const;

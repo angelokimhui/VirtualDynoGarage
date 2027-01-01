@@ -421,7 +421,7 @@ private fun LiveMetrics(s: EngineSnapshot) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             MetricTile("Cyl. pressure", fmt(s.cylPressureBar, 1), "bar", Modifier.weight(1f), LabColors.OrangeSoft)
             MetricTile("MAP", fmt(s.intakePressureBar, 2), "bar", Modifier.weight(1f), LabColors.Cyan)
-            MetricTile("Knock margin", fmt(s.knockMarginDeg, 1), "°", Modifier.weight(1f), if (s.knockMarginDeg < 0) LabColors.Red else LabColors.Green)
+            MetricTile("Knock margin", fmt(s.knockMarginDeg * 10.0, 0), "%", Modifier.weight(1f), if (s.knockMarginDeg < 0) LabColors.Red else LabColors.Green)
         }
         val alerts = buildList {
             if (s.isCranking) add("Starter engaged")
