@@ -108,6 +108,13 @@ The default Stock preset replicates the visible data plate of the 127.1 cc air-c
 - Street and Race presets are starting points and deliberately surface real trade-offs in diagnostics rather than hiding them.
 - Oboe is fetched at CMake configure time; the first CI/local build needs network access to GitHub.
 
+- Physics references: isentropic orifice flow, exact crank-slider kinematics, Wiebe heat release, Woschni wall heat transfer (2.28 / 6.18 piston-speed coefficients plus the combustion term), Chen-Flynn friction and Douaud-Eyzat autoignition (published constant with an explicit 2.7 calibration multiplier in `engine_sim.h`).
+- Dyno points are measured on a warm engine: head and EGT temperatures are settled during the warm-up cycles. Gauges in the sweep are cycle averages.
+- Carburettor: orifice flow is linear below 100 Pa and stiff (big-carb) builds use smaller substeps, so the mixture does not depend on the time step. The main jet includes the fuel-level head and the slide keeps air speed up at part throttle.
+- Jetting advice: the dyno sweep trials main jets at peak-power RPM and at 3000 RPM full load, and needle clips at 60% throttle, and judges them by horsepower inside an AFR 11.8-13.5 window. It is a model estimate: confirm with a plug reading or wideband.
+- Calibrated (fitted, not measured) values: main-jet discharge coefficient, knock delay multiplier, combustion efficiency against mixture.
+- Known simplification: the working gas has a constant ratio of specific heats (1.4), so peak cylinder temperature and pressure are optimistic.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

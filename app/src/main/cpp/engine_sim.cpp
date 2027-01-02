@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 #ifndef XRM_PILOT_CD
 #define XRM_PILOT_CD 0.0095
@@ -43,18 +44,26 @@ inline double wrap4pi(double a) {
 }
 inline double smoothstep(double e0, double e1, double x) { return smoothstep01(e0, e1, x); }
 
+// Valve separation from the cam as a fraction of peak lift. With the cam closed,
+// bounce below 4 % is seating chatter (the lobe has no quietening ramp), not float.
+double floatSeverity(double liftM, double camM, double peakM) {
+    const double sev = std::max(0.0, liftM - camM) / std::max(1e-6, peakM);
+    return camM > 0.0 ? sev : std::max(0.0, sev - 0.04);
+}
+
 // Compressible isentropic orifice flow, SI units. areaEff already contains Cd.
 double orificeFlow(double p0, double t0, double pb, double areaEff, bool& choked) {
     choked = false;
     if (areaEff <= 0.0 || p0 <= pb + 1e-3) return 0.0;
-    const double pr = clampd(pb / p0, 0.0, 1.0);
+    const double linear = std::min(1.0, (p0 - pb) / kOrificeLinearDpPa);
+    const double pr = clampd((linear < 1.0 ? p0 - kOrificeLinearDpPa : pb) / p0, 0.0, 1.0);
     const double t = std::max(t0, 80.0);
     if (pr <= kCriticalRatio) {
         choked = true;
         return areaEff * (p0 / std::sqrt(t)) * kChokedCoeff;
     }
     const double term = std::pow(pr, 2.0 / kGamma) - std::pow(pr, (kGamma + 1.0) / kGamma);
-    return areaEff * (p0 / std::sqrt(t)) * kSubCoeff * std::sqrt(std::max(0.0, term));
+    return linear * areaEff * (p0 / std::sqrt(t)) * kSubCoeff * std::sqrt(std::max(0.0, term));
 }
 
 std::string fmt(const char* f, ...) {
@@ -91,7 +100,7 @@ EngineConfig EngineConfig::preset(int index) {
         c.intakeRunnerLengthMm = 130.0;
         c.filterType = 1;
         c.venturiMm = 21.0;
-        c.mainJetMm = 0.96;
+        c.mainJetMm = 0.99;
         c.pilotJetMm = 0.38;
         c.needleClip = 3;
         c.fuelOctaneRon = 96.0;
@@ -130,7 +139,7 @@ EngineConfig EngineConfig::preset(int index) {
         c.intakeRunnerLengthMm = 75.0;
         c.filterType = 2;
         c.venturiMm = 30.0;
-        c.mainJetMm = 1.17;
+        c.mainJetMm = 1.37;
         c.pilotJetMm = 0.65;
         c.needleClip = 4;
         c.fuelOctaneRon = 100.0;
@@ -392,6 +401,17 @@ void EngineSim::derive() {
         const double r = d.overall[g];
         d.reflectedInertia[g] = (cfg_.totalMassKg + kAuxMassKg) * kWheelRadiusM * kWheelRadiusM / (r * r);
     }
+    // Substeps needed to keep the explicit solver stable at the two stiffest
+    // restrictions: carburettor (airbox and runner in series) and muffler exit.
+    auto stableDp = [](double area, double volume, double temp) {
+        const double g = kGamma * area * kSimulationStepSeconds / (2.0 * volume);
+        return 2.0 * kPAmb * kGasR * temp * g * g;
+    };
+    const double carbVolume = 1.0 / (1.0 / d.airboxVolume + 1.0 / d.intakeVolume);
+    const double need = std::max(stableDp(d.venturiEffA, carbVolume, kTAmb),
+                                 stableDp(d.exhaustEffA, d.headerVolume, 900.0));
+    d.substeps = std::clamp(static_cast<int>(std::ceil(std::sqrt(need / kOrificeLinearDpPa))), 1,
+                            kMaxSubsteps);
     d_ = d;
 }
 
@@ -400,7 +420,22 @@ void EngineSim::setConfig(const EngineConfig& cfg) {
     derive();
 }
 
+void EngineSim::preheat(double chtK, double egtK) {
+    y_[CHT] = clampd(chtK, 180.0, 800.0);
+    y_[EGT] = clampd(egtK, 180.0, 1600.0);
+}
+
+void EngineSim::settleThermals(double relax) {
+    if (!lastCycle_.valid) return;
+    const double omega = speedLocked_ ? lockOmega_ : y_[OMEGA];
+    const double target = kTAmb + lastCycle_.heatToChtW / coolingConductanceWPerK(omega);
+    preheat(y_[CHT] + relax * (target - y_[CHT]), lastCycle_.exhGasTempK);
+}
+
 void EngineSim::resetCycleAccumulators() {
+    accMapInt_ = 0.0;
+    accAirboxInt_ = 0.0;
+    accExhTempInt_ = 0.0;
     accWork_ = 0.0;
     accFricWork_ = 0.0;
     accTime_ = 0.0;
@@ -545,6 +580,25 @@ double EngineSim::coolingConductanceWPerK(double omega) const {
     return 12.0 + 0.00155 * rpm;  // finned air-cooled head, ram-air assisted
 }
 
+// Woschni: h = 3.26 B^-0.2 p[kPa]^0.8 T^-0.55 w^0.8, with
+// w = 6.18 Sp during gas exchange, 2.28 Sp with the valves closed, plus the
+// combustion term 3.24e-3 (Vd Tr / pr Vr)(p - p_motored) after the spark.
+double EngineSim::woschniCoeff(double theta, double omega, double pCyl, double tCyl) const {
+    const double sp = d_.stroke * std::abs(omega) / kPi;
+    const double cycle = wrap4pi(theta);
+    const double evo = d_.exhaustCenter - 0.5 * d_.exhaustDurRad;
+    const bool closedValves = cycle >= d_.ivcCycleAngle || cycle < evo;
+    double w = (closedValves ? 2.28 : 6.18) * sp;
+    if (closedValves && comb_.active && !comb_.misfired && theta >= comb_.sparkTheta) {
+        const double vr = cylinderVolumeAt(d_.ivcCycleAngle);
+        const double pm = ivcP_ * std::pow(vr / cylinderVolumeAt(theta), kUnburnedPolytropic);
+        w += 3.24e-3 * d_.displacement * ivcT_ / (ivcP_ * vr) * std::max(0.0, pCyl - pm);
+    }
+    return clampd(3.26 * std::pow(d_.bore, -0.2) * std::pow(std::max(pCyl, 1.0e4) / 1000.0, 0.8) *
+                      std::pow(std::max(tCyl, 300.0), -0.55) * std::pow(std::max(w, 1.0), 0.8),
+                  40.0, 4800.0);
+}
+
 double EngineSim::gasTorqueAt(const double* y) const {
     const double theta = y[THETA];
     const double m = std::max(y[CYL_M], 1e-12);
@@ -572,19 +626,18 @@ void EngineSim::camCommand(double theta, double omega, double alpha, bool intake
     if (std::abs(d) < half) {
         const double k = kPi / half;
         const double arg = kPi + k * d;  // 0 at opening, pi at nose, 2*pi at closing
-        // Harmonic cam profile: fundamental raised cosine + 28 % second harmonic.
-        // Compared with a pure sine-squared lobe it has fuller flanks (more flow area
-        // around BDC) while retaining zero valve velocity and finite acceleration at
-        // the seat ramps.
-        constexpr double b = 0.28;
+        // Harmonic cam profile: raised cosine plus a sin^2 term. Fuller flanks than
+        // a pure sine-squared lobe, single peak equal to the configured lift, zero
+        // velocity and finite acceleration at the seats.
+        constexpr double b = kCamHarmonic;
         const double sa = std::sin(arg);
         const double ca = std::cos(arg);
         const double s2 = sa * sa;
-        const double raw = lift * (0.5 * (1.0 - ca) + b * s2) / (1.0 + b);
+        const double raw = lift * (0.5 * (1.0 - ca) + b * s2);
         if (raw > lash) {
             y = raw - lash;
-            dy = lift * (0.5 * sa + 2.0 * b * sa * ca) * k / (1.0 + b);
-            d2y = lift * (0.5 * ca + 2.0 * b * (ca * ca - s2)) * k * k / (1.0 + b);
+            dy = lift * (0.5 * sa + 2.0 * b * sa * ca) * k;
+            d2y = lift * (0.5 * ca + 2.0 * b * (ca * ca - s2)) * k * k;
         }
     }
 }
@@ -694,21 +747,25 @@ void EngineSim::flowsFromState(const double* y, FlowState& f) const {
         const double vThroat = f.path / (rhoAir * aThroat);
         f.intakeVelocity = vThroat;
         const double dpVenturi = 0.625 * rhoAir * vThroat * vThroat * 1.25;
+        // The slide narrows the throat over the jet, so local air speed (and signal)
+        // stays high at part throttle. Fuel and air here are scaled to the full bore,
+        // which makes the fuel-level head shrink with the square of the opening.
+        const double slideOpen = std::min(1.0, pathArea / std::max(1e-9, d_.venturiEffA));
         // Slide/needle metering: the pilot/progression circuit hands over to the
         // needle jet during the first few degrees of slide lift, after which the
         // tapered needle keeps fuel flow proportional to air flow. Clip position
         // adds a mid-lift bias that vanishes at WOT (clip 1 = lean, 5 = rich).
         const double baseNeedle = smoothstep01(0.004, 0.055, throttle_);
         const double clipShape = std::sin(kPi * clampd((throttle_ - 0.12) / 0.80, 0.0, 1.0));
-        const double clipOffset = 0.22 * (cfg_.needleClip - 3);
+        const double clipOffset = 0.07 * (cfg_.needleClip - 3);  // about 1 AFR point
         const double needleExposure = clampd(baseNeedle * (1.0 + clipOffset * clipShape), 0.0, 1.35);
         const double aMain = 0.25 * kPi * std::pow(cfg_.mainJetMm * 1e-3, 2.0);
-        f.fuelMain = 0.82 * aMain * needleExposure * std::sqrt(2.0 * kRhoFuel * std::max(0.0, dpVenturi));
+        f.fuelMain = kMainJetCd * aMain * needleExposure * std::sqrt(2.0 * kRhoFuel * std::max(0.0, dpVenturi - kRhoFuel * 9.81 * kFuelHeadM * slideOpen * slideOpen));
 
         const double pilotExposure = 1.0 - smoothstep(0.08, 0.34, throttle_);
         const double dpPilot = std::max(0.0, f.p[0] - f.p[1] - 500.0);
         const double aPilot = 0.25 * kPi * std::pow(cfg_.pilotJetMm * 1e-3, 2.0);
-        // Thermostatic auto-choke: an extra fuel passage adds up to +90 % pilot
+        // Thermostatic auto-choke: an extra fuel passage adds up to +45 % pilot
         // enrichment while the head is cold, tapering out by ~92 C.
         const double coldFactor = clampd((365.0 - y_[CHT]) / 45.0, 0.0, 1.0);
         const double chokeEnrichment = 1.0 + 0.45 * coldFactor;
@@ -853,27 +910,21 @@ void EngineSim::deriv(const double* y, double* dy) const {
                              !(comb_.active && !comb_.misfired && xb > 0.92);
     if (knockWindow && ivcP_ > 1000.0) {
         const double pRatio = std::max(pCyl, ivcP_) / ivcP_;
-        double tUnburned = ivcT_ * std::pow(pRatio, (kGamma - 1.0) / kGamma) * ivcChargeCool_;
+        double tUnburned = ivcT_ * std::pow(pRatio, (kUnburnedPolytropic - 1.0) / kUnburnedPolytropic) *
+                           ivcChargeCool_;
         tUnburned = clampd(tUnburned, 250.0, 1600.0);
-        const double pBar = std::max(pCyl / 1e5, 0.5);
+        const double pAtm = std::max(pCyl / kPAmb, 0.5);
         const double onFactor = std::pow(cfg_.fuelOctaneRon / 100.0, 3.402);
-        // Douaud-Eyzat induction correlation, calibrated for a 4-stroke gasoline
-        // end-gas (constant folded in so CR 9 / 95 RON / 30 deg BTDC stays clear of
-        // knock while CR 13 / 91 RON crosses unity before EVO).
-        const double tauMs = 74.3 * onFactor * std::pow(pBar, -1.7) * std::exp(3800.0 / tUnburned);
+        // Douaud-Eyzat: tau[ms] = 17.68 (ON/100)^3.402 p[atm]^-1.7 exp(3800/T).
+        const double tauMs = kKnockDelayCalibration * 17.68 * onFactor * std::pow(pAtm, -1.7) * std::exp(3800.0 / tUnburned);
         dy[KNOCK] = 1.0 / (std::max(tauMs, 0.02) * 1e-3);
     }
 
     // Wall heat transfer (Woschni-style gas conductance) and thermal states.
     const double cht = clampd(y[CHT], 150.0, 650.0);
-    const double sp = d_.stroke * std::abs(omega) / kPi;
     const double pistonPos = std::max(0.0, pistonPosAt(theta));
     const double areaCyl = 2.0 * d_.pistonArea + kPi * d_.bore * pistonPos;
-    const double hGas = clampd(3.26 * std::pow(d_.bore, -0.2) *
-                                   std::pow(std::max(pCyl, 1.0e4) / 1000.0, 0.8) *
-                                   std::pow(std::max(tCyl, 300.0), -0.55) *
-                                   std::pow(std::max(2.28 * sp + 5.0, 1.0), 0.8),
-                               40.0, 4800.0);
+    const double hGas = woschniCoeff(theta, omega, pCyl, tCyl);
     const double qCyl = hGas * areaCyl * (tCyl - cht);
     dy[CYL_U] -= qCyl;
     const double portOpen = clampd(std::max(0.0, y[VEX_L]) / 0.004, 0.0, 1.0);
@@ -916,7 +967,8 @@ double EngineSim::loadTorqueAndInertia(double omega, double& tLoad, double& iner
         const double fGrade = cfg_.totalMassKg * 9.81 * std::sin(grade);
         const double fAero = 0.5 * kRhoAmb * cfg_.dragCdA * v * std::abs(v);
         const double f = fRoll + fGrade + fAero;
-        tLoad = f * kWheelRadiusM / (overall * kDrivetrainEff);
+        tLoad = f >= 0.0 ? f * kWheelRadiusM / (overall * kDrivetrainEff)
+                         : f * kWheelRadiusM * kDrivetrainEff / overall;
         inertia = cfg_.flywheelInertiaKgM2 + d_.reflectedInertia[gear_];
     }
     return overall;
@@ -991,13 +1043,18 @@ void EngineSim::beginCombustion(double sparkTargetTheta) {
     const double sigma = lambda >= 0.92 ? 0.34 : 0.48;
     const double fLam = std::exp(-std::pow((lambda - 0.92) / sigma, 2.0));
     const double residualFactor = clampd(1.0 - 1.8 * residual, 0.25, 1.0);
-    const double etaBase = clampd(0.97 - 0.15 * std::pow((lambda - 0.90) / 0.32, 2.0), 0.45, 0.985);
+    // Heat released per unit of burnable fuel. Best power falls near lambda 0.87
+    // (AFR 12.8); about 4 % is lost at stoichiometric and the rich side is gentle.
+    const double offPeak = lambda - 0.87;
+    const double etaBase =
+        lambda <= 1.0 ? 0.97 - (offPeak < 0.0 ? 1.2 : 2.4) * offPeak * offPeak
+                      : std::max(0.45, 0.929 - 0.4 * (lambda - 1.0) * (lambda - 1.0));
 
     const double chtK = clampd(y_[CHT], 200.0, 600.0);
     // Cycle-to-cycle IMEP variability from mixture quality, residual dilution and cold
-    // walls. Near lambda 0.90-1.06 the coefficient of variation is 2-3 %; it grows
+    // walls. Between lambda 0.75 and 1.05 the coefficient of variation is 2-3 %; it grows
     // sharply toward the lean/rich flammability limits, producing audible sputter.
-    const double lambdaDev = std::max(0.0, std::abs(lambda - 0.98) - 0.08) / 0.18;
+    const double lambdaDev = std::max(0.0, std::abs(lambda - 0.90) - 0.15) / 0.18;
     double cov = 0.018 + 0.22 * std::pow(lambdaDev, 1.6) +
                  0.25 * std::max(0.0, residual - 0.10) + 0.03 * clampd((350.0 - chtK) / 50.0, 0.0, 1.0);
     cov = clampd(cov, 0.015, 0.75);
@@ -1014,7 +1071,9 @@ void EngineSim::beginCombustion(double sparkTargetTheta) {
 
     const double flameFactor = clampd(fLam * residualFactor, 0.05, 1.2);
     const double rpm = std::abs(y_[OMEGA]) * 60.0 / kTwoPi;
-    const double turb = clampd(1.0 / (1.0 + 0.000035 * std::max(0.0, rpm - 3000.0)), 0.70, 1.0);
+    // Turbulence rises with speed but not fast enough to hold the burn angle, so
+    // the duration in crank degrees grows (about N^0.2; 0.905 anchors 6000 RPM).
+    const double speedStretch = 0.905 * std::pow(clampd(rpm, 1000.0, 13000.0) / 6000.0, 0.2);
 
     comb_.active = true;
     comb_.misfired = misfire;
@@ -1030,7 +1089,7 @@ void EngineSim::beginCombustion(double sparkTargetTheta) {
                             clampd(1.15 - 0.15 * quality, 0.70, 1.60);
     const double durDeg = (30.0 + 20.0 * std::pow(std::max(0.03, 1.0 - flameFactor), 1.1) +
                            10.0 * residual + 8.0 * std::abs(lambda - 0.95)) /
-                          clampd(quality, 0.45, 1.2) * turb;
+                          clampd(quality, 0.45, 1.2) * speedStretch;
     comb_.delayRad = deg2rad(clampd(delayDeg, 0.5, 55.0));
     comb_.burnDurRad = deg2rad(clampd(durDeg, 8.0, 140.0));
 
@@ -1080,6 +1139,9 @@ void EngineSim::closeCycle(double omega) {
         s.valveFloatSeverity = accFloatSeverity_;
         s.afterfireCount = accAfterfires_;
         s.heatToChtW = accHeatToCht_ / std::max(accTime_, 1e-9);
+        s.mapPa = accMapInt_ / std::max(accTime_, 1e-9);
+        s.airboxPa = accAirboxInt_ / std::max(accTime_, 1e-9);
+        s.exhGasTempK = accExhTempInt_ / std::max(accTime_, 1e-9);
         lastCycle_ = s;
         ++completedCycles_;
     }
@@ -1112,20 +1174,20 @@ void EngineSim::accumulateStep(std::array<double, N_STATE>& before, double theta
             accFuelIn_ += f.intakeValve * (y_[INT_FUEL] / mInt) * dt;
         }
         accExhGaugeInt_ += std::max(0.0, f.p[3] - kPAmb) * dt;
+        accMapInt_ += f.p[1] * dt;
+        accAirboxInt_ += f.p[0] * dt;
+        accExhTempInt_ += f.T[3] * dt;
         if (f.exhaustChoked && f.exhaustOut > 0.0) accExhChokedTime_ += dt;
         if (f.pathChoked && f.path > 0.0) accIntakeChokedTime_ += dt;
         accPeakPressure_ = std::max(accPeakPressure_, pCylNow);
         accKnockMax_ = std::max(accKnockMax_, y_[KNOCK]);
-        const double sevIn = std::max(0.0, y_[VIN_L]) /
-                             std::max(1e-6, d_.intakeLift - d_.intakeLash);
-        (void)sevIn;
         // Actual lift minus command is computed below through a local cam query.
         double cy, cdy, cd2y, ey, edy, ed2y;
         const double alpha = speedLocked_ ? 0.0 : alphaAt(y_.data());
         camCommand(thetaNew, omega, alpha, true, cy, cdy, cd2y);
         camCommand(thetaNew, omega, alpha, false, ey, edy, ed2y);
-        const double sevI = std::max(0.0, y_[VIN_L] - cy) / std::max(1e-6, d_.intakeLift);
-        const double sevE = std::max(0.0, y_[VEX_L] - ey) / std::max(1e-6, d_.exhaustLift);
+        const double sevI = floatSeverity(y_[VIN_L], cy, d_.intakeLift);
+        const double sevE = floatSeverity(y_[VEX_L], ey, d_.exhaustLift);
         accFloatSeverity_ = std::max(accFloatSeverity_, std::max(sevI, sevE));
         const double cM = std::max(y_[CYL_M], 1e-12);
         const double residual = clampd(1.0 - (y_[CYL_AIR] + y_[CYL_FUEL]) / cM, 0.0, 1.0);
@@ -1133,14 +1195,9 @@ void EngineSim::accumulateStep(std::array<double, N_STATE>& before, double theta
         // Cycle-averaged heat flux into the head, used for steady CHT estimates.
         const double cht = clampd(y_[CHT], 150.0, 650.0);
         const double tCyl = f.T[2];
-        const double sp = d_.stroke * std::abs(omega) / kPi;
         const double pos = std::max(0.0, pistonPosAt(thetaNew));
         const double areaCyl = 2.0 * d_.pistonArea + kPi * d_.bore * pos;
-        const double hGas = clampd(3.26 * std::pow(d_.bore, -0.2) *
-                                       std::pow(std::max(pCylNow, 1.0e4) / 1000.0, 0.8) *
-                                       std::pow(std::max(tCyl, 300.0), -0.55) *
-                                       std::pow(std::max(2.28 * sp + 5.0, 1.0), 0.8),
-                                   40.0, 4800.0);
+        const double hGas = woschniCoeff(thetaNew, omega, pCylNow, tCyl);
         const double qCyl = hGas * areaCyl * (tCyl - cht);
         const double portOpen = clampd(std::max(0.0, y_[VEX_L]) / 0.004, 0.0, 1.0);
         const double qPort = 160.0 * (2.0 * d_.exhaustPortArea * portOpen) * (f.T[3] - cht);
@@ -1178,6 +1235,12 @@ void EngineSim::checkAfterfire() {
 
 void EngineSim::step(double dt) {
     if (!(dt > 0.0)) return;
+    const double maxDt = kSimulationStepSeconds / d_.substeps;
+    if (dt > maxDt * 1.001) {
+        const int n = static_cast<int>(std::ceil(dt / maxDt - 0.001));
+        for (int i = 0; i < n; ++i) step(dt / n);
+        return;
+    }
     const double omega0 = speedLocked_ ? lockOmega_ : y_[OMEGA];
     const double theta0 = y_[THETA];
     const double rpm0 = omega0 * 60.0 / kTwoPi;
@@ -1377,8 +1440,8 @@ Telemetry EngineSim::telemetry() const {
     };
     const double cmdIn = camLift(true);
     const double cmdEx = camLift(false);
-    const double sevIn = std::max(0.0, y_[VIN_L] - cmdIn) / std::max(1e-6, d_.intakeLift);
-    const double sevEx = std::max(0.0, y_[VEX_L] - cmdEx) / std::max(1e-6, d_.exhaustLift);
+    const double sevIn = floatSeverity(y_[VIN_L], cmdIn, d_.intakeLift);
+    const double sevEx = floatSeverity(y_[VEX_L], cmdEx, d_.exhaustLift);
     const double sev = std::max(sevIn, sevEx);
 
     const bool floatIn = sevIn > 0.015;
@@ -1487,7 +1550,7 @@ Telemetry EngineSim::telemetry() const {
     v[S_EXHAUST_BACKPRESSURE_BAR] = lastCycle_.exhaustBackpressureBar;
     v[S_EXHAUST_CHOKED_FRAC] = lastCycle_.exhaustChokedFrac;
     v[S_INTAKE_CHOKED_FRAC] = lastCycle_.intakeChokedFrac;
-    v[S_VALVE_FLOAT_SEVERITY] = sev;
+    v[S_VALVE_FLOAT_SEVERITY] = std::max(sev, lastCycle_.valveFloatSeverity);
     v[S_MISFIRE_COUNT] = lastCycle_.misfireCount;
     v[S_LIMITER_RPM] = d_.cdiLimiterRpm;
     v[S_FLOAT_RPM_INTAKE] = theoreticalFloatRpm(cfg_, true);
@@ -1556,24 +1619,29 @@ double EngineSim::telemetryBurnFraction() const {
 // ============================================================================
 double EngineSim::theoreticalFloatRpm(const EngineConfig& inCfg, bool intake) {
     const EngineConfig c = EngineConfig::sanitize(inCfg);
-    const double lsa = deg2rad(c.camLsaDeg);
-    (void)lsa;
     const double dur = deg2rad(c.camDurationDeg + (intake ? 0.0 : 8.0));
-    const double half = 0.5 * dur;
+    const double k = kPi / (0.5 * dur);
     const double lift = (intake ? c.camLiftIntakeMm : c.camLiftExhaustMm) * 1e-3;
     const double lash = (intake ? c.intakeLashMm : c.exhaustLashMm) * 1e-3;
-    const double effectiveLift = std::max(0.0, lift - lash);
-    // Peak closing acceleration of the harmonic cam (magnitude, m/rad^2).
-    constexpr double b = 0.28;
-    const double cStar = clampd(-0.5 / (8.0 * b), -1.0, 1.0);
-    const double minF = 4.0 * b * cStar * cStar + 0.5 * cStar - 2.0 * b;
-    const double d2Nose = std::abs(minF) / (1.0 + b) * lift * std::pow(kPi / half, 2.0);
     const double dia = (intake ? c.intakeValveMm : c.exhaustValveMm) * 1e-3;
     const double dRatio = intake ? (dia / 0.025) : (dia / 0.0215);
     const double mass = (intake ? 0.036 : 0.040) * dRatio * dRatio;
-    const double springForce = c.valveSpringPreloadN + c.valveSpringRateNPerMm * 1000.0 * effectiveLift;
-    const double omega = std::sqrt(springForce / std::max(1e-9, mass * d2Nose));
-    return omega * 60.0 / kTwoPi;
+
+    // Float starts at the lowest crank speed for which m*y''(theta)*omega^2 exceeds
+    // the spring force at that same point of the lobe.
+    double minOmegaSq = std::numeric_limits<double>::max();
+    constexpr int kSamples = 720;
+    for (int i = 0; i <= kSamples; ++i) {
+        const double x = kTwoPi * i / kSamples;
+        const double sa = std::sin(x);
+        const double ca = std::cos(x);
+        const double y = lift * (0.5 * (1.0 - ca) + kCamHarmonic * sa * sa);
+        const double d2y = lift * (0.5 * ca + 2.0 * kCamHarmonic * (ca * ca - sa * sa)) * k * k;
+        if (y <= lash || d2y >= 0.0) continue;
+        const double force = c.valveSpringPreloadN + c.valveSpringRateNPerMm * 1000.0 * (y - lash);
+        minOmegaSq = std::min(minOmegaSq, force / (mass * -d2y));
+    }
+    return std::sqrt(minOmegaSq) * 60.0 / kTwoPi;
 }
 
 // ============================================================================
@@ -1586,6 +1654,7 @@ SteadyPoint measureSteady(const EngineConfig& cfg, double rpm, double throttle,
     EngineSim sim(cfg, seed);
     sim.setSpeedLock(true, rpm);
     sim.setControls(throttle, 0.0, 0, true);
+    sim.preheat(430.0, 800.0);  // a dyno pull starts with a warm engine
     const int total = warmupCycles + measureCycles;
     uint64_t last = sim.completedCycles();
     int done = 0;
@@ -1601,6 +1670,7 @@ SteadyPoint measureSteady(const EngineConfig& cfg, double rpm, double throttle,
         if (now == last) continue;
         last = now;
         ++done;
+        sim.settleThermals(0.5);
         if (done <= warmupCycles) continue;
         const Telemetry t = sim.telemetry();
         const auto& v = t.v;
@@ -1611,15 +1681,15 @@ SteadyPoint measureSteady(const EngineConfig& cfg, double rpm, double throttle,
         acc.chtC += v[S_CHT_STEADY_C];
         acc.egtC += v[S_EGT_C];
         acc.knockIntegral = std::max(acc.knockIntegral, v[S_KNOCK_INTEGRAL]);
-        acc.mapKpa += v[S_INTAKE_PRESSURE_BAR] * 100.0;
+        acc.mapKpa += sim.lastCycleMapPa() / 1000.0;
         acc.backpressure += v[S_EXHAUST_BACKPRESSURE_BAR];
         acc.exhChoked += v[S_EXHAUST_CHOKED_FRAC];
         acc.intakeChoked += v[S_INTAKE_CHOKED_FRAC];
-        acc.floatSeverity = std::max(acc.floatSeverity, v[S_VALVE_FLOAT_SEVERITY]);
+        acc.floatSeverity = std::max(acc.floatSeverity, sim.lastCycleFloatSeverity());
         acc.misfireRate += v[S_MISFIRE_COUNT];
         acc.advanceDeg = v[S_SPARK_ADVANCE_DEG];
         acc.meanPistonSpeed = v[S_MEAN_PISTON_SPEED_MPS];
-        acc.airboxVacKpa += (1.01325 - v[S_AIRBOX_PRESSURE_BAR]) * 100.0;
+        acc.airboxVacKpa += (kPAmb - sim.lastCycleAirboxPa()) / 1000.0;
         acc.intakeMach = v[S_INTAKE_MACH_INDEX];
         torques.push_back(v[S_TORQUE_NM]);
         acc.valid = true;
@@ -1671,7 +1741,120 @@ std::array<double, kDynoStride> packPoint(const SteadyPoint& p) {
     return a;
 }
 
-std::string nearestLabel(const SteadyPoint& p) { return fmt("%.0f RPM", p.rpm); }
+// Fixed seed, so every jet sees the same cycle-to-cycle combustion sequence.
+SteadyPoint trial(const EngineConfig& cfg, double rpm, double throttle) {
+    return measureSteady(cfg, rpm, throttle, 8, 10, 0x1E7ULL);
+}
+
+double jetSize(double mm) { return std::round(clampd(mm, 0.60, 1.80) * 100.0) / 100.0; }
+
+// Full-load mixture window for an air-cooled single, and the point aimed for in it.
+constexpr double kTargetAfr = 12.6;
+constexpr double kRichLimitAfr = 11.8;
+constexpr double kLeanLimitAfr = 13.5;
+
+// Keeps the fitted setting if its AFR is in the window and it is within 1 % of the
+// best in-window power. Otherwise takes the in-window setting nearest the target
+// among those within 0.5 % of that power (or simply the nearest AFR if none is in it).
+std::size_t pickMixture(const std::vector<SteadyPoint>& tried, std::size_t current) {
+    auto inWindow = [](const SteadyPoint& p) { return p.afr >= kRichLimitAfr && p.afr <= kLeanLimitAfr; };
+    double most = -1e9;
+    for (const auto& p : tried) {
+        if (inWindow(p)) most = std::max(most, p.power);
+    }
+    const bool any = most > -1e9;
+    if (any && inWindow(tried[current]) && tried[current].power >= most - 0.01 * std::abs(most)) return current;
+    std::size_t pick = current;
+    double err = 1e9;
+    for (std::size_t i = 0; i < tried.size(); ++i) {
+        if (any && (!inWindow(tried[i]) || tried[i].power < most - 0.005 * std::abs(most))) continue;
+        if (std::abs(tried[i].afr - kTargetAfr) < err) {
+            err = std::abs(tried[i].afr - kTargetAfr);
+            pick = i;
+        }
+    }
+    return pick;
+}
+
+struct JetChoice {
+    double jet = 0.0;
+    SteadyPoint now, best;  // fitted jet and suggested jet at this speed
+};
+
+// AFR scales with 1/jet diameter^2, so aim at the target first, then try 0.02 mm
+// steps around it and let pickMixture judge them by horsepower.
+JetChoice bestMainJet(const EngineConfig& cfg, double rpm) {
+    std::vector<double> jets;
+    std::vector<SteadyPoint> points;
+    auto test = [&](double mm) {
+        const double jet = jetSize(mm);
+        for (std::size_t i = 0; i < jets.size(); ++i) {
+            if (std::abs(jets[i] - jet) < 0.005) return points[i];
+        }
+        EngineConfig c = cfg;
+        c.mainJetMm = jet;
+        jets.push_back(jet);
+        points.push_back(trial(c, rpm, 1.0));
+        return points.back();
+    };
+    const SteadyPoint now = test(cfg.mainJetMm);  // index 0: the fitted jet
+    double aim = cfg.mainJetMm;
+    for (int i = 0; i < 2; ++i) {
+        aim = jetSize(aim * std::sqrt(clampd(test(aim).afr, 7.0, 25.0) / kTargetAfr));
+    }
+    for (int k = -3; k <= 3; ++k) test(aim + 0.02 * k);
+    const std::size_t pick = pickMixture(points, 0);
+    return JetChoice{jets[pick], now, points[pick]};
+}
+
+void addJettingAdvice(const EngineConfig& cfg, double peakRpm, std::vector<Diagnostic>& out) {
+    constexpr double kLugRpm = 3000.0;
+    const double now = jetSize(cfg.mainJetMm);
+    const JetChoice high = bestMainJet(cfg, peakRpm);
+    const double top = high.jet;
+    EngineConfig fitted = cfg;
+    fitted.mainJetMm = top;
+    const SteadyPoint lugNow = trial(cfg, kLugRpm, 1.0);
+    const SteadyPoint lugNew = trial(fitted, kLugRpm, 1.0);
+
+    if (std::abs(top - now) < 0.019) {
+        out.push_back({DIAG_OK, fmt("Main jet #%.0f suits full load: %.2f hp at %.0f RPM (AFR %.1f), %.2f hp at %.0f RPM (AFR %.1f).",
+                                    now * 100.0, high.now.power, peakRpm, high.now.afr, lugNow.power, kLugRpm, lugNow.afr)});
+    } else {
+        const bool matters = high.now.afr > 13.8 || high.best.power > 1.02 * high.now.power;
+        out.push_back({matters ? DIAG_WARN : DIAG_INFO,
+                       fmt("Main jet: try #%.0f (%.2f mm) instead of #%.0f. At %.0f RPM full throttle %.2f -> %.2f hp (AFR %.1f -> %.1f); at %.0f RPM full load %.2f -> %.2f hp (AFR %.1f -> %.1f).",
+                           top * 100.0, top, now * 100.0, peakRpm, high.now.power, high.best.power, high.now.afr,
+                           high.best.afr, kLugRpm, lugNow.power, lugNew.power, lugNow.afr, lugNew.afr)});
+    }
+
+    // Low speed, high load: would a different size serve better there?
+    const JetChoice low = bestMainJet(fitted, kLugRpm);
+    if (std::abs(low.jet - top) >= 0.039 && low.best.power > 1.01 * lugNew.power) {
+        out.push_back({DIAG_INFO, fmt("Low-speed full load alone favours #%.0f: %.2f hp at %.0f RPM vs %.2f hp with #%.0f. A slide carb has one main jet at full slide, so choose by where you ride.",
+                                      low.jet * 100.0, low.best.power, kLugRpm, lugNew.power, top * 100.0)});
+    }
+
+    // Needle: part-open slide under load at low speed.
+    constexpr double kThrottle = 0.60;
+    constexpr double kRpm = 3500.0;
+    std::vector<SteadyPoint> clips;
+    for (int i = 0; i < 5; ++i) {
+        EngineConfig c = fitted;
+        c.needleClip = i + 1;
+        clips.push_back(trial(c, kRpm, kThrottle));
+    }
+    const int cur = cfg.needleClip - 1;
+    const int pick = static_cast<int>(pickMixture(clips, static_cast<std::size_t>(cur)));
+    if (pick == cur) {
+        out.push_back({DIAG_OK, fmt("Needle clip %d suits %.0f%% throttle at %.0f RPM with a #%.0f main: %.2f hp, AFR %.1f.",
+                                    cur + 1, kThrottle * 100.0, kRpm, top * 100.0, clips[cur].power, clips[cur].afr)});
+    } else {
+        out.push_back({DIAG_INFO, fmt("Needle: with a #%.0f main, try clip %d instead of %d at %.0f%% throttle, %.0f RPM (%.2f -> %.2f hp, AFR %.1f -> %.1f).",
+                                      top * 100.0, pick + 1, cur + 1, kThrottle * 100.0, kRpm, clips[cur].power,
+                                      clips[pick].power, clips[cur].afr, clips[pick].afr)});
+    }
+}
 
 }  // namespace
 
@@ -1723,14 +1906,14 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
     if (!full.empty()) {
         auto worst = std::max_element(full.begin(), full.end(), [](const SteadyPoint& a, const SteadyPoint& b) { return a.knockIntegral < b.knockIntegral; });
         if (worst->knockIntegral >= 0.98) {
-            addDiag(DIAG_CRIT, fmt("Knock predicted near %.0f RPM: autoignition integral %.2f, margin %.1f deg. Retard spark 2-5 deg, lower CR, enrich WOT, or use higher-RON fuel (%.0f RON).",
-                                    worst->rpm, worst->knockIntegral, worst->knockMargin, cfg.fuelOctaneRon));
+            addDiag(DIAG_CRIT, fmt("Knock predicted near %.0f RPM: autoignition integral %.2f, margin %.0f%%. Retard spark 2-5 deg, lower CR, enrich WOT, or use higher-RON fuel (%.0f RON).",
+                                    worst->rpm, worst->knockIntegral, worst->knockMargin * 10.0, cfg.fuelOctaneRon));
         } else if (worst->knockIntegral >= 0.80) {
-            addDiag(DIAG_WARN, fmt("Knock margin is thin at %.0f RPM: integral %.2f (%.1f deg margin) on %.0f RON at CR %.1f:1. Retard timing slightly or use premium fuel.",
-                                    worst->rpm, worst->knockIntegral, worst->knockMargin, cfg.fuelOctaneRon, cfg.compressionRatio));
+            addDiag(DIAG_WARN, fmt("Knock margin is thin at %.0f RPM: integral %.2f (%.0f%% margin) on %.0f RON at CR %.1f:1. Retard timing slightly or use premium fuel.",
+                                    worst->rpm, worst->knockIntegral, worst->knockMargin * 10.0, cfg.fuelOctaneRon, cfg.compressionRatio));
         } else {
-            addDiag(DIAG_OK, fmt("No knock: worst autoignition integral %.2f at %.0f RPM (%.1f deg margin, %.0f RON, CR %.1f:1).",
-                                  worst->knockIntegral, worst->rpm, worst->knockMargin, cfg.fuelOctaneRon, cfg.compressionRatio));
+            addDiag(DIAG_OK, fmt("No knock: worst autoignition integral %.2f at %.0f RPM (%.0f%% margin, %.0f RON, CR %.1f:1).",
+                                  worst->knockIntegral, worst->rpm, worst->knockMargin * 10.0, cfg.fuelOctaneRon, cfg.compressionRatio));
         }
     }
 
@@ -1868,8 +2051,10 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
             for (size_t k = i; k <= j; ++k) { afr += part[k].afr; misf += part[k].misfireRate; cov += part[k].covPct; }
             const double cnt = static_cast<double>(j - i + 1);
             addDiag(part[i].misfireRate > 0.25 ? DIAG_CRIT : DIAG_WARN,
-                    fmt("Lean misfire zone at %s throttle (%.0f RPM): AFR %.1f, %.0f%% misfires, COV %.0f%%. Raise the needle clip (richer: clip %d toward 5) or enlarge the main/pilot jet.",
-                        rangeText(i, j).c_str(), mapRpm, afr / cnt, (misf / cnt) * 100.0, cov / cnt, std::min(5, cfg.needleClip + 1)));
+                    fmt("Lean misfire zone at %s throttle (%.0f RPM): AFR %.1f, %.0f%% misfires, COV %.0f%%. %s",
+                        rangeText(i, j).c_str(), mapRpm, afr / cnt, (misf / cnt) * 100.0, cov / cnt,
+                        cfg.needleClip < 5 ? "Raise the needle clip (richer) or enlarge the main/pilot jet."
+                                           : "Needle clip is already fully rich: enlarge the main/pilot jet."));
             anyMixtureIssue = true;
             i = j + 1;
         }
@@ -1884,8 +2069,10 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
             for (size_t k = i; k <= j; ++k) { afr += part[k].afr; misf += part[k].misfireRate; cov += part[k].covPct; }
             const double cnt = static_cast<double>(j - i + 1);
             addDiag(part[i].misfireRate > 0.25 ? DIAG_CRIT : DIAG_WARN,
-                    fmt("Over-rich zone at %s throttle (%.0f RPM): AFR %.1f, %.0f%% misfires, COV %.0f%%. Lower the needle clip (leaner: clip %d toward 1) or fit a smaller pilot/main jet.",
-                        rangeText(i, j).c_str(), mapRpm, afr / cnt, (misf / cnt) * 100.0, cov / cnt, std::max(1, cfg.needleClip - 1)));
+                    fmt("Over-rich zone at %s throttle (%.0f RPM): AFR %.1f, %.0f%% misfires, COV %.0f%%. %s",
+                        rangeText(i, j).c_str(), mapRpm, afr / cnt, (misf / cnt) * 100.0, cov / cnt,
+                        cfg.needleClip > 1 ? "Lower the needle clip (leaner) or fit a smaller pilot/main jet."
+                                           : "Needle clip is already fully lean: fit a smaller pilot/main jet."));
             anyMixtureIssue = true;
             i = j + 1;
         }
@@ -1920,6 +2107,12 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
             addDiag(DIAG_WARN, fmt("Poor low-throttle stability (15-25%% throttle, %.0f RPM): misfires %.0f%%, COV %.0f%%. Re-jet the pilot circuit (%.2f mm) and check idle mixture.",
                                     mapRpm, (misfLow / cntLow) * 100.0, covLow / cntLow, cfg.pilotJetMm));
         }
+    }
+
+    // --- Main jet and needle, judged by horsepower under load
+    if (!full.empty()) {
+        const auto peakPow = std::max_element(full.begin(), full.end(), [](const SteadyPoint& a, const SteadyPoint& b) { return a.power < b.power; });
+        addJettingAdvice(cfg, peakPow->rpm, result.diagnostics);
     }
 
     // --- Rev limiter / CDI
