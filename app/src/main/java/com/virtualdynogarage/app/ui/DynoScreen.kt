@@ -177,11 +177,11 @@ private fun PowerTorqueChart(points: List<DynoPoint>, modifier: Modifier = Modif
         val bottom = size.height - 24.dp.toPx()
         val rpmMin = points.first().rpm
         val rpmMax = max(points.last().rpm, rpmMin + 1.0)
-        val hpMax = niceMax(points.maxOf { it.powerHp })
-        val tqMax = niceMax(points.maxOf { it.torqueNm })
+        val hpMax = niceMax(points.maxOf { max(0.0, it.powerHp) })
+        val tqMax = niceMax(points.maxOf { max(0.0, it.torqueNm) })
 
         fun xOf(rpm: Double): Float = (left + (right - left) * ((rpm - rpmMin) / (rpmMax - rpmMin))).toFloat()
-        fun yOf(v: Double, maxV: Double): Float = (bottom - (bottom - top) * (v / maxV)).toFloat()
+        fun yOf(v: Double, maxV: Double): Float = (bottom - (bottom - top) * ((v.coerceAtLeast(0.0)) / maxV).coerceIn(0.0, 1.08)).toFloat()
 
         // Grid + horizontal labels.
         for (i in 0..4) {
@@ -226,8 +226,8 @@ private fun PowerTorqueChart(points: List<DynoPoint>, modifier: Modifier = Modif
         drawPath(tqPath, LabColors.Cyan, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round))
 
         // Peak markers.
-        val peakHp = points.maxByOrNull { it.powerHp }
-        val peakTq = points.maxByOrNull { it.torqueNm }
+        val peakHp = points.filter { it.powerHp > 0.0 }.maxByOrNull { it.powerHp }
+        val peakTq = points.filter { it.torqueNm > 0.0 }.maxByOrNull { it.torqueNm }
         peakHp?.let {
             val c = Offset(xOf(it.rpm), yOf(it.powerHp, hpMax))
             drawCircle(LabColors.Orange, 4.dp.toPx(), c)

@@ -1869,15 +1869,36 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
     for (double r = 1500.0; r <= redline + 0.1; r += 250.0) rpms.push_back(r);
     if (rpms.empty() || rpms.back() < redline - 40.0) rpms.push_back(redline);
 
-    std::vector<SteadyPoint> full;
-    full.reserve(rpms.size());
+    std::vector<SteadyPoint> all;
+    all.reserve(rpms.size());
     for (size_t i = 0; i < rpms.size(); ++i) {
         const SteadyPoint p = measureSteady(cfg, rpms[i], 1.0, 9, 5, 0xA11CEULL + i * 7919ULL);
-        if (p.valid) {
-            full.push_back(p);
-            result.points.push_back(packPoint(p));
+        if (p.valid) all.push_back(p);
+    }
+
+    // A dyno pull only plots usable points. Once the valvetrain floats (or torque
+    // turns negative from pumping/friction after combustion collapses), further
+    // high-RPM points are non-physical for a graph: they made the HP curve dive
+    // below zero and produced wild jumps. Keep those points out of the plotted curve
+    // while still remembering where float started for the diagnostic log.
+    size_t usableCount = all.size();
+    for (size_t i = 0; i < all.size(); ++i) {
+        if (all[i].floatSeverity > 0.015 || all[i].torque <= 0.0 || all[i].power <= 0.0) {
+            usableCount = std::max<size_t>(1, i);
+            break;
         }
     }
+    double floatFromRpm = 0.0, floatAtOnset = 0.0, floatAtOnsetSeverity = 0.0;
+    for (const auto& p : all) {
+        if (p.floatSeverity > 0.015) {
+            floatFromRpm = p.rpm;
+            floatAtOnset = p.rpm;
+            floatAtOnsetSeverity = p.floatSeverity;
+            break;
+        }
+    }
+    std::vector<SteadyPoint> full(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(usableCount));
+    for (const auto& p : full) result.points.push_back(packPoint(p));
 
     // Part-throttle diagnostic map at 6,000 RPM (or lower for very low limiters).
     const double mapRpm = std::min(6000.0, std::max(3000.0, redline - 500.0));
@@ -1988,26 +2009,23 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
 
     // --- Valve float
     if (!full.empty()) {
-        const SteadyPoint* flt = nullptr;
-        for (const auto& p : full) {
-            if (p.floatSeverity > 0.015) { flt = &p; break; }
-        }
         const double fIn = theoreticalFloatRpm(cfg, true);
         const double fEx = theoreticalFloatRpm(cfg, false);
         const double fMin = std::min(fIn, fEx);
-        if (flt != nullptr) {
-            const int sev = (flt->rpm < limiter - 300.0) ? DIAG_CRIT : DIAG_WARN;
+        if (floatFromRpm > 0.0) {
+            const int sev = (floatAtOnset < limiter - 300.0) ? DIAG_CRIT : DIAG_WARN;
             addDiag(sev, fmt("Valve float detected from %.0f RPM: valve lift lags the cam profile (severity %.1f%%, %.0f N/mm springs). Fit stiffer springs or reduce lift/duration.",
-                              flt->rpm, flt->floatSeverity * 100.0, cfg.valveSpringRateNPerMm));
+                              floatAtOnset, floatAtOnsetSeverity * 100.0, cfg.valveSpringRateNPerMm));
         } else {
             addDiag(DIAG_OK, fmt("Valvetrain follows the cam to %.0f RPM: spring %.0f N/mm, theoretical float %.0f RPM (%s).",
-                                  full.back().rpm, cfg.valveSpringRateNPerMm, fMin, fIn < fEx ? "intake" : "exhaust"));
+                                  all.empty() ? full.back().rpm : all.back().rpm, cfg.valveSpringRateNPerMm, fMin,
+                                  fIn < fEx ? "intake" : "exhaust"));
         }
     }
 
-    // --- Mean piston speed
-    if (!full.empty()) {
-        const SteadyPoint& top = full.back();
+    // --- Mean piston speed (evaluated at the highest simulated point, even if the graph stops earlier)
+    if (!all.empty()) {
+        const SteadyPoint& top = all.back();
         if (top.meanPistonSpeed > 22.0) {
             addDiag(DIAG_WARN, fmt("Mean piston speed reaches %.1f m/s at %.0f RPM (reliability limit ~22 m/s). Short-stroke the crank or lower the rev limit.",
                                     top.meanPistonSpeed, top.rpm));
@@ -2085,8 +2103,19 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
                 if (th >= 0.50 && th <= 0.80) { afrMid += p.afr; covMid += p.covPct; misfMid += p.misfireRate; ++cnt; }
             }
             if (cnt > 0) {
-                addDiag(DIAG_OK, fmt("Needle circuit clean at 50-80%% throttle (%.0f RPM): mean AFR %.1f, COV %.1f%%, misfires %.0f%%.",
-                                      mapRpm, afrMid / cnt, covMid / cnt, (misfMid / cnt) * 100.0));
+                const double afrMean = afrMid / cnt;
+                const double covMean = covMid / cnt;
+                const double misfMean = (misfMid / cnt) * 100.0;
+                if (afrMean > 15.2) {
+                    addDiag(DIAG_WARN, fmt("Needle circuit lean at 50-80%% throttle (%.0f RPM): mean AFR %.1f, COV %.1f%%, misfires %.0f%%. Enrich the needle circuit (raise clip toward 5) or enlarge the main/pilot jet.",
+                                            mapRpm, afrMean, covMean, misfMean));
+                } else if (afrMean < 11.6) {
+                    addDiag(DIAG_WARN, fmt("Needle circuit rich at 50-80%% throttle (%.0f RPM): mean AFR %.1f, COV %.1f%%, misfires %.0f%%. Lower the needle clip (toward 1) or fit a smaller main/pilot jet.",
+                                            mapRpm, afrMean, covMean, misfMean));
+                } else {
+                    addDiag(DIAG_OK, fmt("Needle circuit clean at 50-80%% throttle (%.0f RPM): mean AFR %.1f, COV %.1f%%, misfires %.0f%%.",
+                                          mapRpm, afrMean, covMean, misfMean));
+                }
             }
         }
         // Idle / low-throttle stability (15-25 % throttle, where cycle torque is high
@@ -2126,10 +2155,17 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
             }
         }
     } else {
-        addDiag(DIAG_INFO, fmt("Racing CDI active: rev limiter raised to %.0f RPM with hard spark cut. Sweep ended at %.0f RPM.", limiter, redline));
+        if (!full.empty() && full.back().rpm < redline - 100.0) {
+            addDiag(DIAG_INFO, fmt("Racing CDI active: rev limiter raised to %.0f RPM with hard spark cut. The pull is plotted to %.0f RPM; points above are omitted from the graph because valve float/negative torque there is not a usable power reading.", limiter, full.back().rpm));
+        } else {
+            addDiag(DIAG_INFO, fmt("Racing CDI active: rev limiter raised to %.0f RPM with hard spark cut. Sweep ended at %.0f RPM.", limiter, redline));
+        }
     }
     if (cfg.cdiType == 0) {
-        addDiag(DIAG_INFO, fmt("Stock CDI: rev limiter %.0f RPM with spark cut; sweep ended at %.0f RPM.", limiter, redline));
+        addDiag(DIAG_INFO, fmt("Stock CDI: rev limiter %.0f RPM with spark cut; sweep ended at %.0f RPM.", limiter, full.empty() ? redline : full.back().rpm));
+    }
+    if (!full.empty() && !all.empty() && full.back().rpm < all.back().rpm - 1.0) {
+        addDiag(DIAG_INFO, fmt("Dyno graph truncated at %.0f RPM: the next grid point (%.0f RPM) already shows valve float or negative torque, so higher points are excluded from the curve and peak numbers.", full.back().rpm, all[usableCount < all.size() ? usableCount : all.size() - 1].rpm));
     }
 
     // Sort by severity (critical first), stable within severity.

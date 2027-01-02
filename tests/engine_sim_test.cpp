@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace xrm;
@@ -227,6 +228,44 @@ TEST(DynoSweep, StockSweepProducesFullCurveAndDiagnostics) {
     }
     EXPECT_TRUE(hasSummary);
     EXPECT_LT(stockPowerHp(), 14.0);
+}
+
+TEST(DynoSweep, StopsPlottingAtValveFloatOrNegativeTorque) {
+    // Racing CDI with stock valve springs: above ~9.5k the valvetrain floats and
+    // torque/power collapse. Those points must not reach the graph (they made the
+    // HP curve dive below zero and scrambled the peak numbers).
+    EngineConfig c = EngineConfig::preset(0);
+    c.cdiType = 1;
+    c.filterType = 2;
+    c.venturiMm = 24.0;
+    c.exhaustType = 2;
+    c.mainJetMm = 1.02;
+    c.pilotJetMm = 0.44;
+    const DynoSweepResult res = EngineSim::runDynoSweep(c);
+    ASSERT_GE(res.points.size(), 10u);
+    EXPECT_LT(res.points.back()[D_RPM], 12700.0);  // limiter is 12,800; float cuts the pull short
+    for (const auto& p : res.points) {
+        EXPECT_GT(p[D_POWER_HP], 0.0);
+        EXPECT_GT(p[D_TORQUE_NM], 0.0);
+        EXPECT_LE(p[D_VALVE_FLOAT_SEVERITY], 0.015);
+    }
+    const bool truncatedNote = std::any_of(res.diagnostics.begin(), res.diagnostics.end(), [](const Diagnostic& d) {
+        return d.message.find("Dyno graph truncated") != std::string::npos ||
+               d.message.find("omitted from the graph") != std::string::npos;
+    });
+    EXPECT_TRUE(truncatedNote);
+    // Peak figures must come from the plotted points, not from post-float junk.
+    double peakHp = 0.0;
+    for (const auto& p : res.points) peakHp = std::max(peakHp, p[D_POWER_HP]);
+    bool summaryMatches = false;
+    for (const auto& d : res.diagnostics) {
+        if (d.message.rfind("Full-throttle pull:", 0) == 0) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "Full-throttle pull: %.1f hp", peakHp);
+            summaryMatches = d.message.rfind(buf, 0) == 0;
+        }
+    }
+    EXPECT_TRUE(summaryMatches);
 }
 
 TEST(DynoSweep, RacePresetMakesMorePowerThanStreetWhichMakesMoreThanStock) {
