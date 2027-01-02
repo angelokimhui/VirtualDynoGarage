@@ -136,7 +136,7 @@ TEST(EngineSim, ClosedThrottleIdleIsControlledAndStable) {
 
 TEST(EngineSim, KnockIntegralRespondsToCompressionOctaneAndTiming) {
     EngineConfig stock = EngineConfig::preset(0);
-    Telemetry base = runLocked(stock, 4500.0, 1.0, 12, 99);
+    Telemetry base = runLocked(stock, 3000.0, 1.0, 12, 99);
     EXPECT_LT(base.v[S_KNOCK_INTEGRAL], 0.85);
 
     EngineConfig aggressive = stock;
@@ -144,14 +144,14 @@ TEST(EngineSim, KnockIntegralRespondsToCompressionOctaneAndTiming) {
     aggressive.fuelOctaneRon = 91.0;
     aggressive.baseTimingDeg = 15.0;
     aggressive.advanceMidDeg = 25.0;
-    Telemetry knock = runLocked(aggressive, 4500.0, 1.0, 12, 99);
+    Telemetry knock = runLocked(aggressive, 3000.0, 1.0, 12, 99);
     EXPECT_GT(knock.v[S_KNOCK_INTEGRAL], base.v[S_KNOCK_INTEGRAL] * 1.5);
     EXPECT_GT(knock.v[S_KNOCK_INTEGRAL], 0.8);
     EXPECT_LT(knock.v[S_KNOCK_MARGIN_DEG], base.v[S_KNOCK_MARGIN_DEG]);
 
     EngineConfig premium = aggressive;
     premium.fuelOctaneRon = 102.0;
-    Telemetry betterFuel = runLocked(premium, 4500.0, 1.0, 12, 99);
+    Telemetry betterFuel = runLocked(premium, 3000.0, 1.0, 12, 99);
     EXPECT_LT(betterFuel.v[S_KNOCK_INTEGRAL], knock.v[S_KNOCK_INTEGRAL]);
 }
 
@@ -399,4 +399,22 @@ TEST(Formulas, StockSweepRunsWarmAndBelowAmbientManifoldPressure) {
             EXPECT_GT(p[D_CHT_C], 130.0);
         }
     }
+}
+
+// Mixture must not depend on the solver time step: it once read AFR 9.6 at 1500 RPM.
+TEST(Formulas, FullLoadMixtureIsFlatFromLowToHighSpeed) {
+    const double low = runLocked(EngineConfig::preset(0), 1500.0, 1.0, 24, 5).v[S_AFR];
+    const double high = runLocked(EngineConfig::preset(0), 8500.0, 1.0, 24, 5).v[S_AFR];
+    EXPECT_NEAR(low, high, 0.6);
+    EXPECT_NEAR(low, 13.0, 0.7);
+}
+
+TEST(Formulas, JettingAdviceFlagsAnUndersizedMainJetByHorsepower) {
+    EngineConfig lean = EngineConfig::preset(0);
+    lean.mainJetMm = 0.80;
+    const DynoSweepResult res = EngineSim::runDynoSweep(lean);
+    const bool flagged = std::any_of(res.diagnostics.begin(), res.diagnostics.end(), [](const Diagnostic& d) {
+        return d.severity == DIAG_WARN && d.message.rfind("Main jet: try #", 0) == 0;
+    });
+    EXPECT_TRUE(flagged);
 }

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 #ifndef XRM_PILOT_CD
 #define XRM_PILOT_CD 0.0095
@@ -54,14 +55,15 @@ double floatSeverity(double liftM, double camM, double peakM) {
 double orificeFlow(double p0, double t0, double pb, double areaEff, bool& choked) {
     choked = false;
     if (areaEff <= 0.0 || p0 <= pb + 1e-3) return 0.0;
-    const double pr = clampd(pb / p0, 0.0, 1.0);
+    const double linear = std::min(1.0, (p0 - pb) / kOrificeLinearDpPa);
+    const double pr = clampd((linear < 1.0 ? p0 - kOrificeLinearDpPa : pb) / p0, 0.0, 1.0);
     const double t = std::max(t0, 80.0);
     if (pr <= kCriticalRatio) {
         choked = true;
         return areaEff * (p0 / std::sqrt(t)) * kChokedCoeff;
     }
     const double term = std::pow(pr, 2.0 / kGamma) - std::pow(pr, (kGamma + 1.0) / kGamma);
-    return areaEff * (p0 / std::sqrt(t)) * kSubCoeff * std::sqrt(std::max(0.0, term));
+    return linear * areaEff * (p0 / std::sqrt(t)) * kSubCoeff * std::sqrt(std::max(0.0, term));
 }
 
 std::string fmt(const char* f, ...) {
@@ -98,7 +100,7 @@ EngineConfig EngineConfig::preset(int index) {
         c.intakeRunnerLengthMm = 130.0;
         c.filterType = 1;
         c.venturiMm = 21.0;
-        c.mainJetMm = 0.96;
+        c.mainJetMm = 0.99;
         c.pilotJetMm = 0.38;
         c.needleClip = 3;
         c.fuelOctaneRon = 96.0;
@@ -137,7 +139,7 @@ EngineConfig EngineConfig::preset(int index) {
         c.intakeRunnerLengthMm = 75.0;
         c.filterType = 2;
         c.venturiMm = 30.0;
-        c.mainJetMm = 1.17;
+        c.mainJetMm = 1.37;
         c.pilotJetMm = 0.65;
         c.needleClip = 4;
         c.fuelOctaneRon = 100.0;
@@ -399,6 +401,17 @@ void EngineSim::derive() {
         const double r = d.overall[g];
         d.reflectedInertia[g] = (cfg_.totalMassKg + kAuxMassKg) * kWheelRadiusM * kWheelRadiusM / (r * r);
     }
+    // Substeps needed to keep the explicit solver stable at the two stiffest
+    // restrictions: carburettor (airbox and runner in series) and muffler exit.
+    auto stableDp = [](double area, double volume, double temp) {
+        const double g = kGamma * area * kSimulationStepSeconds / (2.0 * volume);
+        return 2.0 * kPAmb * kGasR * temp * g * g;
+    };
+    const double carbVolume = 1.0 / (1.0 / d.airboxVolume + 1.0 / d.intakeVolume);
+    const double need = std::max(stableDp(d.venturiEffA, carbVolume, kTAmb),
+                                 stableDp(d.exhaustEffA, d.headerVolume, 900.0));
+    d.substeps = std::clamp(static_cast<int>(std::ceil(std::sqrt(need / kOrificeLinearDpPa))), 1,
+                            kMaxSubsteps);
     d_ = d;
 }
 
@@ -734,16 +747,20 @@ void EngineSim::flowsFromState(const double* y, FlowState& f) const {
         const double vThroat = f.path / (rhoAir * aThroat);
         f.intakeVelocity = vThroat;
         const double dpVenturi = 0.625 * rhoAir * vThroat * vThroat * 1.25;
+        // The slide narrows the throat over the jet, so local air speed (and signal)
+        // stays high at part throttle. Fuel and air here are scaled to the full bore,
+        // which makes the fuel-level head shrink with the square of the opening.
+        const double slideOpen = std::min(1.0, pathArea / std::max(1e-9, d_.venturiEffA));
         // Slide/needle metering: the pilot/progression circuit hands over to the
         // needle jet during the first few degrees of slide lift, after which the
         // tapered needle keeps fuel flow proportional to air flow. Clip position
         // adds a mid-lift bias that vanishes at WOT (clip 1 = lean, 5 = rich).
         const double baseNeedle = smoothstep01(0.004, 0.055, throttle_);
         const double clipShape = std::sin(kPi * clampd((throttle_ - 0.12) / 0.80, 0.0, 1.0));
-        const double clipOffset = 0.22 * (cfg_.needleClip - 3);
+        const double clipOffset = 0.07 * (cfg_.needleClip - 3);  // about 1 AFR point
         const double needleExposure = clampd(baseNeedle * (1.0 + clipOffset * clipShape), 0.0, 1.35);
         const double aMain = 0.25 * kPi * std::pow(cfg_.mainJetMm * 1e-3, 2.0);
-        f.fuelMain = 0.82 * aMain * needleExposure * std::sqrt(2.0 * kRhoFuel * std::max(0.0, dpVenturi));
+        f.fuelMain = kMainJetCd * aMain * needleExposure * std::sqrt(2.0 * kRhoFuel * std::max(0.0, dpVenturi - kRhoFuel * 9.81 * kFuelHeadM * slideOpen * slideOpen));
 
         const double pilotExposure = 1.0 - smoothstep(0.08, 0.34, throttle_);
         const double dpPilot = std::max(0.0, f.p[0] - f.p[1] - 500.0);
@@ -1026,13 +1043,18 @@ void EngineSim::beginCombustion(double sparkTargetTheta) {
     const double sigma = lambda >= 0.92 ? 0.34 : 0.48;
     const double fLam = std::exp(-std::pow((lambda - 0.92) / sigma, 2.0));
     const double residualFactor = clampd(1.0 - 1.8 * residual, 0.25, 1.0);
-    const double etaBase = clampd(0.97 - 0.15 * std::pow((lambda - 0.90) / 0.32, 2.0), 0.45, 0.985);
+    // Heat released per unit of burnable fuel. Best power falls near lambda 0.87
+    // (AFR 12.8); about 4 % is lost at stoichiometric and the rich side is gentle.
+    const double offPeak = lambda - 0.87;
+    const double etaBase =
+        lambda <= 1.0 ? 0.97 - (offPeak < 0.0 ? 1.2 : 2.4) * offPeak * offPeak
+                      : std::max(0.45, 0.929 - 0.4 * (lambda - 1.0) * (lambda - 1.0));
 
     const double chtK = clampd(y_[CHT], 200.0, 600.0);
     // Cycle-to-cycle IMEP variability from mixture quality, residual dilution and cold
-    // walls. Near lambda 0.90-1.06 the coefficient of variation is 2-3 %; it grows
+    // walls. Between lambda 0.75 and 1.05 the coefficient of variation is 2-3 %; it grows
     // sharply toward the lean/rich flammability limits, producing audible sputter.
-    const double lambdaDev = std::max(0.0, std::abs(lambda - 0.98) - 0.08) / 0.18;
+    const double lambdaDev = std::max(0.0, std::abs(lambda - 0.90) - 0.15) / 0.18;
     double cov = 0.018 + 0.22 * std::pow(lambdaDev, 1.6) +
                  0.25 * std::max(0.0, residual - 0.10) + 0.03 * clampd((350.0 - chtK) / 50.0, 0.0, 1.0);
     cov = clampd(cov, 0.015, 0.75);
@@ -1213,6 +1235,12 @@ void EngineSim::checkAfterfire() {
 
 void EngineSim::step(double dt) {
     if (!(dt > 0.0)) return;
+    const double maxDt = kSimulationStepSeconds / d_.substeps;
+    if (dt > maxDt * 1.001) {
+        const int n = static_cast<int>(std::ceil(dt / maxDt - 0.001));
+        for (int i = 0; i < n; ++i) step(dt / n);
+        return;
+    }
     const double omega0 = speedLocked_ ? lockOmega_ : y_[OMEGA];
     const double theta0 = y_[THETA];
     const double rpm0 = omega0 * 60.0 / kTwoPi;
@@ -1713,7 +1741,120 @@ std::array<double, kDynoStride> packPoint(const SteadyPoint& p) {
     return a;
 }
 
-std::string nearestLabel(const SteadyPoint& p) { return fmt("%.0f RPM", p.rpm); }
+// Fixed seed, so every jet sees the same cycle-to-cycle combustion sequence.
+SteadyPoint trial(const EngineConfig& cfg, double rpm, double throttle) {
+    return measureSteady(cfg, rpm, throttle, 8, 10, 0x1E7ULL);
+}
+
+double jetSize(double mm) { return std::round(clampd(mm, 0.60, 1.80) * 100.0) / 100.0; }
+
+// Full-load mixture window for an air-cooled single, and the point aimed for in it.
+constexpr double kTargetAfr = 12.6;
+constexpr double kRichLimitAfr = 11.8;
+constexpr double kLeanLimitAfr = 13.5;
+
+// Keeps the fitted setting if its AFR is in the window and it is within 1 % of the
+// best in-window power. Otherwise takes the in-window setting nearest the target
+// among those within 0.5 % of that power (or simply the nearest AFR if none is in it).
+std::size_t pickMixture(const std::vector<SteadyPoint>& tried, std::size_t current) {
+    auto inWindow = [](const SteadyPoint& p) { return p.afr >= kRichLimitAfr && p.afr <= kLeanLimitAfr; };
+    double most = -1e9;
+    for (const auto& p : tried) {
+        if (inWindow(p)) most = std::max(most, p.power);
+    }
+    const bool any = most > -1e9;
+    if (any && inWindow(tried[current]) && tried[current].power >= most - 0.01 * std::abs(most)) return current;
+    std::size_t pick = current;
+    double err = 1e9;
+    for (std::size_t i = 0; i < tried.size(); ++i) {
+        if (any && (!inWindow(tried[i]) || tried[i].power < most - 0.005 * std::abs(most))) continue;
+        if (std::abs(tried[i].afr - kTargetAfr) < err) {
+            err = std::abs(tried[i].afr - kTargetAfr);
+            pick = i;
+        }
+    }
+    return pick;
+}
+
+struct JetChoice {
+    double jet = 0.0;
+    SteadyPoint now, best;  // fitted jet and suggested jet at this speed
+};
+
+// AFR scales with 1/jet diameter^2, so aim at the target first, then try 0.02 mm
+// steps around it and let pickMixture judge them by horsepower.
+JetChoice bestMainJet(const EngineConfig& cfg, double rpm) {
+    std::vector<double> jets;
+    std::vector<SteadyPoint> points;
+    auto test = [&](double mm) {
+        const double jet = jetSize(mm);
+        for (std::size_t i = 0; i < jets.size(); ++i) {
+            if (std::abs(jets[i] - jet) < 0.005) return points[i];
+        }
+        EngineConfig c = cfg;
+        c.mainJetMm = jet;
+        jets.push_back(jet);
+        points.push_back(trial(c, rpm, 1.0));
+        return points.back();
+    };
+    const SteadyPoint now = test(cfg.mainJetMm);  // index 0: the fitted jet
+    double aim = cfg.mainJetMm;
+    for (int i = 0; i < 2; ++i) {
+        aim = jetSize(aim * std::sqrt(clampd(test(aim).afr, 7.0, 25.0) / kTargetAfr));
+    }
+    for (int k = -3; k <= 3; ++k) test(aim + 0.02 * k);
+    const std::size_t pick = pickMixture(points, 0);
+    return JetChoice{jets[pick], now, points[pick]};
+}
+
+void addJettingAdvice(const EngineConfig& cfg, double peakRpm, std::vector<Diagnostic>& out) {
+    constexpr double kLugRpm = 3000.0;
+    const double now = jetSize(cfg.mainJetMm);
+    const JetChoice high = bestMainJet(cfg, peakRpm);
+    const double top = high.jet;
+    EngineConfig fitted = cfg;
+    fitted.mainJetMm = top;
+    const SteadyPoint lugNow = trial(cfg, kLugRpm, 1.0);
+    const SteadyPoint lugNew = trial(fitted, kLugRpm, 1.0);
+
+    if (std::abs(top - now) < 0.019) {
+        out.push_back({DIAG_OK, fmt("Main jet #%.0f suits full load: %.2f hp at %.0f RPM (AFR %.1f), %.2f hp at %.0f RPM (AFR %.1f).",
+                                    now * 100.0, high.now.power, peakRpm, high.now.afr, lugNow.power, kLugRpm, lugNow.afr)});
+    } else {
+        const bool matters = high.now.afr > 13.8 || high.best.power > 1.02 * high.now.power;
+        out.push_back({matters ? DIAG_WARN : DIAG_INFO,
+                       fmt("Main jet: try #%.0f (%.2f mm) instead of #%.0f. At %.0f RPM full throttle %.2f -> %.2f hp (AFR %.1f -> %.1f); at %.0f RPM full load %.2f -> %.2f hp (AFR %.1f -> %.1f).",
+                           top * 100.0, top, now * 100.0, peakRpm, high.now.power, high.best.power, high.now.afr,
+                           high.best.afr, kLugRpm, lugNow.power, lugNew.power, lugNow.afr, lugNew.afr)});
+    }
+
+    // Low speed, high load: would a different size serve better there?
+    const JetChoice low = bestMainJet(fitted, kLugRpm);
+    if (std::abs(low.jet - top) >= 0.039 && low.best.power > 1.01 * lugNew.power) {
+        out.push_back({DIAG_INFO, fmt("Low-speed full load alone favours #%.0f: %.2f hp at %.0f RPM vs %.2f hp with #%.0f. A slide carb has one main jet at full slide, so choose by where you ride.",
+                                      low.jet * 100.0, low.best.power, kLugRpm, lugNew.power, top * 100.0)});
+    }
+
+    // Needle: part-open slide under load at low speed.
+    constexpr double kThrottle = 0.60;
+    constexpr double kRpm = 3500.0;
+    std::vector<SteadyPoint> clips;
+    for (int i = 0; i < 5; ++i) {
+        EngineConfig c = fitted;
+        c.needleClip = i + 1;
+        clips.push_back(trial(c, kRpm, kThrottle));
+    }
+    const int cur = cfg.needleClip - 1;
+    const int pick = static_cast<int>(pickMixture(clips, static_cast<std::size_t>(cur)));
+    if (pick == cur) {
+        out.push_back({DIAG_OK, fmt("Needle clip %d suits %.0f%% throttle at %.0f RPM with a #%.0f main: %.2f hp, AFR %.1f.",
+                                    cur + 1, kThrottle * 100.0, kRpm, top * 100.0, clips[cur].power, clips[cur].afr)});
+    } else {
+        out.push_back({DIAG_INFO, fmt("Needle: with a #%.0f main, try clip %d instead of %d at %.0f%% throttle, %.0f RPM (%.2f -> %.2f hp, AFR %.1f -> %.1f).",
+                                      top * 100.0, pick + 1, cur + 1, kThrottle * 100.0, kRpm, clips[cur].power,
+                                      clips[pick].power, clips[cur].afr, clips[pick].afr)});
+    }
+}
 
 }  // namespace
 
@@ -1966,6 +2107,12 @@ DynoSweepResult EngineSim::runDynoSweep(const EngineConfig& inCfg) {
             addDiag(DIAG_WARN, fmt("Poor low-throttle stability (15-25%% throttle, %.0f RPM): misfires %.0f%%, COV %.0f%%. Re-jet the pilot circuit (%.2f mm) and check idle mixture.",
                                     mapRpm, (misfLow / cntLow) * 100.0, covLow / cntLow, cfg.pilotJetMm));
         }
+    }
+
+    // --- Main jet and needle, judged by horsepower under load
+    if (!full.empty()) {
+        const auto peakPow = std::max_element(full.begin(), full.end(), [](const SteadyPoint& a, const SteadyPoint& b) { return a.power < b.power; });
+        addJettingAdvice(cfg, peakPow->rpm, result.diagnostics);
     }
 
     // --- Rev limiter / CDI

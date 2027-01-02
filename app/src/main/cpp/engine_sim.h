@@ -29,10 +29,20 @@ inline constexpr double kCamHarmonic = 0.20;
 // Polytropic index of the unburned charge (real mixtures: about 1.30-1.35).
 inline constexpr double kUnburnedPolytropic = 1.32;
 
+// Below this pressure difference orifice flow is linear. The square-root law has an
+// infinite slope at zero, which made the explicit solver oscillate every step and
+// the venturi turn that noise into extra fuel (very rich at low RPM, high load).
+// Main-jet discharge coefficient, set so the stock #90 jet runs near AFR 13 wide open.
+inline constexpr double kMainJetCd = 0.88;
+// Fuel level sits below the main nozzle: rho*g*h must be overcome before it flows.
+inline constexpr double kFuelHeadM = 0.004;
+inline constexpr double kOrificeLinearDpPa = 100.0;
+inline constexpr int kMaxSubsteps = 12;
+
 // Multiplier on the published Douaud-Eyzat delay. The correlation comes from CFR
-// test engines and over-predicts knock here; 2.0 keeps the stock build
+// test engines and over-predicts knock here; 2.7 keeps the stock build
 // (CR 9.1, 95 RON) clear while CR 13 on 91 RON with advanced spark still knocks.
-inline constexpr double kKnockDelayCalibration = 2.0;
+inline constexpr double kKnockDelayCalibration = 2.7;
 
 inline constexpr double kSimulationStepSeconds = 25.0e-6;  // 40 kHz RK4
 inline constexpr int kDynoStride = 20;
@@ -341,6 +351,7 @@ private:
         double valveMassIn = 0.04, valveMassEx = 0.045;
         double cdiLimiterRpm = 9000.0;
         double cdiAdvanceScale = 1.0;
+        int substeps = 1;  // >1 for large carburettors / small pipes (stiff flow)
         double chtCap = 2400.0;  // J/K, finned head + oil thermal mass
         double exhaustPipeArea = 0, exhaustPipePerimeter = 0;
         double overall[5] = {0, 0, 0, 0, 0};
